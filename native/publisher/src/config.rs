@@ -122,6 +122,8 @@ mod tests {
 /// Video publishing choices shared by native integrations and the CLI.
 #[derive(Clone, Copy, Debug, Default, clap::Args)]
 pub struct PublishingOptions {
+    #[command(flatten)]
+    pub capture: CaptureOptions,
     /// Requested video codec; the SDK falls back if unavailable.
     #[arg(
         long = "video-codec",
@@ -133,6 +135,41 @@ pub struct PublishingOptions {
     /// Report publishing performance every five seconds.
     #[arg(long = "camera-diagnostics", env = "LIVEKIT_CAMERA_DIAGNOSTICS")]
     pub diagnostics: bool,
+}
+
+/// Overrides for the native capture mode and the maximum output frame rate.
+#[derive(Clone, Copy, Debug, Default, clap::Args)]
+pub struct CaptureOptions {
+    /// Preferred camera width in pixels.
+    #[arg(long = "camera-width", env = "LIVEKIT_CAMERA_WIDTH")]
+    pub width: Option<std::num::NonZeroU32>,
+    /// Preferred camera height in pixels.
+    #[arg(long = "camera-height", env = "LIVEKIT_CAMERA_HEIGHT")]
+    pub height: Option<std::num::NonZeroU32>,
+    /// Preferred camera frame rate and maximum output frame rate.
+    #[arg(long = "camera-fps", env = "LIVEKIT_CAMERA_FPS")]
+    pub frames_per_second: Option<std::num::NonZeroU32>,
+}
+
+impl CaptureOptions {
+    #[must_use]
+    pub fn mode(self) -> cameras::CaptureMode {
+        cameras::CaptureMode {
+            width: self
+                .width
+                .map_or(cameras::CAPTURE_WIDTH, std::num::NonZeroU32::get),
+            height: self
+                .height
+                .map_or(cameras::CAPTURE_HEIGHT, std::num::NonZeroU32::get),
+            frames_per_second: self
+                .frames_per_second
+                .map_or(cameras::CAPTURE_FPS, std::num::NonZeroU32::get),
+        }
+    }
+}
+
+pub(crate) fn frame_interval(frames_per_second: u32) -> std::time::Duration {
+    std::time::Duration::from_nanos(1_000_000_000_u64.div_ceil(u64::from(frames_per_second)))
 }
 
 #[derive(Clone, Copy, Debug, Default, clap::ValueEnum)]

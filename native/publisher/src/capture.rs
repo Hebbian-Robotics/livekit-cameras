@@ -1,15 +1,15 @@
 use crate::{
-    config::{CameraConfiguration, CameraDevice, ReopenPolicy},
+    config::{CameraConfiguration, CameraDevice, CaptureOptions, ReopenPolicy, frame_interval},
     error::PublisherError,
 };
 use camera_media::I420Frame;
-use cameras::{CameraCapture, RawCapturedFrame};
+use cameras::{CameraCapture, CaptureMode, RawCapturedFrame};
 use clap::Parser;
 use std::{
     io::Write,
     process::Stdio,
     sync::{Arc, Condvar, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -53,8 +53,15 @@ impl CaptureWorker {
                 command.arg(id.to_string()).arg("--avfoundation-id")
             }
         };
+        let mode = camera.publishing.capture.mode();
         command
             .arg(std::process::id().to_string())
+            .arg("--camera-width")
+            .arg(mode.width.to_string())
+            .arg("--camera-height")
+            .arg(mode.height.to_string())
+            .arg("--camera-fps")
+            .arg(mode.frames_per_second.to_string())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -182,6 +189,8 @@ struct CaptureArguments {
     device: String,
     #[arg(long)]
     avfoundation_id: bool,
+    #[command(flatten)]
+    capture: CaptureOptions,
     /// The process id of the supervisor that spawned this process.
     supervisor: u32,
 }
@@ -204,6 +213,7 @@ pub fn run_capture_process() -> Result<(), PublisherError> {
         CameraDevice::Selector(arguments.device)
     };
     cameras::initialize()?;
+    let mode = arguments.capture.mode();
     let reopen_policy = device.reopen_policy();
     let mut backoff = crate::backoff::Backoff::new(REOPEN_DELAY_CAP);
     let mut output = std::io::stdout().lock();
@@ -211,8 +221,8 @@ pub fn run_capture_process() -> Result<(), PublisherError> {
         if supervisor_exited(supervisor) {
             return Ok(());
         }
-        let attempt_started = std::time::Instant::now();
-        match capture_to_pipe(&device, &mut output, supervisor) {
+        let attempt_started = Instant::now();
+        match capture_to_pipe(&device, &mut output, supervisor, mode) {
             Ok(()) => return Ok(()),
             Err(PublisherError::Io(error)) => return Err(error.into()),
             Err(error) => eprintln!("Camera {}: {error}", arguments.name),
@@ -273,6 +283,7 @@ fn capture_to_pipe(
     device: &CameraDevice,
     output: &mut impl Write,
     supervisor: u32,
+    mode: CaptureMode,
 ) -> Result<(), PublisherError> {
     // Drain the native backend on its own thread. Some backends queue frames
     // without a bound; conversion or a slow pipe must not build up old images.
@@ -281,10 +292,20 @@ fn capture_to_pipe(
     let device = device.clone();
     let capture_thread = std::thread::spawn(move || {
         let capture_result: Result<(), cameras::CameraError> = (|| {
-            let mut capture = match device {
-                CameraDevice::Selector(selector) => CameraCapture::open(&selector)?,
-                CameraDevice::AvFoundationId(id) => CameraCapture::open_avfoundation_id(id)?,
+            let mut capture = match &device {
+                CameraDevice::Selector(selector) => CameraCapture::open_with_mode(selector, mode)?,
+                CameraDevice::AvFoundationId(id) => {
+                    CameraCapture::open_avfoundation_id_with_mode(*id, mode)?
+                }
             };
+            let negotiated_format = capture.format();
+            eprintln!(
+                "Camera {device}: negotiated {}x{} at {} fps ({:?})",
+                negotiated_format.width(),
+                negotiated_format.height(),
+                negotiated_format.frame_rate(),
+                negotiated_format.format(),
+            );
             loop {
                 let raw_frame = capture.read_raw_frame()?;
                 let Some(pending_capture) = reader_capture.upgrade() else {
@@ -303,7 +324,12 @@ fn capture_to_pipe(
             pending_capture.ready.notify_one();
         }
     });
+    let mut next_conversion_at = Instant::now();
+    let conversion_interval = frame_interval(mode.frames_per_second);
+    let mut conversion_storage = Vec::new();
     loop {
+        // WHY: Keep draining the camera during the delay, then decode only its newest frame.
+        std::thread::sleep(next_conversion_at.saturating_duration_since(Instant::now()));
         let mut pending_state = pending_capture
             .state
             .lock()
@@ -334,13 +360,15 @@ fn capture_to_pipe(
             .take()
             .ok_or_else(|| std::io::Error::other("camera capture became ready without a frame"))?;
         drop(pending_state);
-        let frame = raw_frame.into_video()?;
+        next_conversion_at = Instant::now() + conversion_interval;
+        let frame = raw_frame.into_video_reusing(conversion_storage)?;
         // Same-executable private protocol: packed dimensions, Unix ns, then I420.
         output.write_all(&frame.i420.width.to_le_bytes())?;
         output.write_all(&frame.i420.height.to_le_bytes())?;
         output.write_all(&frame.captured_at_unix_ns.to_le_bytes())?;
         output.write_all(&frame.i420.data)?;
         output.flush()?;
+        conversion_storage = frame.i420.data;
     }
 }
 

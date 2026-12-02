@@ -5,7 +5,7 @@ mod error;
 pub use config::validate_camera_name;
 pub use error::CameraError;
 
-use conversion::{I420Frame, rgb_to_i420, rgb_to_jpeg};
+use conversion::{I420Frame, rgb_to_i420_reusing, rgb_to_jpeg};
 use nokhwa::{
     Camera,
     pixel_format::RgbFormat,
@@ -130,6 +130,24 @@ pub struct RawCapturedFrame {
     capture_wait: Duration,
 }
 
+/// Preferred native dimensions and frame rate for a camera stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaptureMode {
+    pub width: u32,
+    pub height: u32,
+    pub frames_per_second: u32,
+}
+
+impl Default for CaptureMode {
+    fn default() -> Self {
+        Self {
+            width: CAPTURE_WIDTH,
+            height: CAPTURE_HEIGHT,
+            frames_per_second: CAPTURE_FPS,
+        }
+    }
+}
+
 pub struct CameraCapture {
     camera: Camera,
 }
@@ -141,7 +159,15 @@ impl CameraCapture {
     /// # Errors
     /// Returns configuration or native errors for absent, busy or unsupported devices.
     pub fn open(device: &str) -> Result<Self, CameraError> {
-        Self::open_index(device_index(device)?, device)
+        Self::open_with_mode(device, CaptureMode::default())
+    }
+
+    /// Open a device using the supported format closest to the requested mode.
+    ///
+    /// # Errors
+    /// Returns configuration or native errors for absent, busy or unsupported devices.
+    pub fn open_with_mode(device: &str, mode: CaptureMode) -> Result<Self, CameraError> {
+        Self::open_index(device_index(device)?, device, mode)
     }
 
     /// Enumerate and open the unique `AVFoundation` camera with this USB capture ID.
@@ -149,6 +175,17 @@ impl CameraCapture {
     /// # Errors
     /// Returns an error if `AVFoundation` is unavailable or the ID has no unique match.
     pub fn open_avfoundation_id(expected_id: u64) -> Result<Self, CameraError> {
+        Self::open_avfoundation_id_with_mode(expected_id, CaptureMode::default())
+    }
+
+    /// Open a camera by its unique `AVFoundation` ID with the requested capture mode.
+    ///
+    /// # Errors
+    /// Returns an error if `AVFoundation` is unavailable or the ID has no unique match.
+    pub fn open_avfoundation_id_with_mode(
+        expected_id: u64,
+        mode: CaptureMode,
+    ) -> Result<Self, CameraError> {
         #[cfg(target_os = "macos")]
         {
             let discovered_ids = list_cameras()?
@@ -164,16 +201,20 @@ impl CameraCapture {
                         "AVFoundation camera match failed",
                     );
                 })?;
-            Self::open_index(index, &format!("{expected_id:#018x}"))
+            Self::open_index(index, &format!("{expected_id:#018x}"), mode)
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = expected_id;
+            let _ = (expected_id, mode);
             Err(CameraError::UnsupportedPlatform)
         }
     }
 
-    fn open_index(index: CameraIndex, device: &str) -> Result<Self, CameraError> {
+    fn open_index(
+        index: CameraIndex,
+        device: &str,
+        mode: CaptureMode,
+    ) -> Result<Self, CameraError> {
         #[cfg(target_os = "macos")]
         let formats = nokhwa_bindings_macos::AVCaptureDevice::new(&index)?.supported_formats()?;
         #[cfg(not(target_os = "macos"))]
@@ -183,27 +224,9 @@ impl CameraCapture {
             native_backend()?,
         )?
         .compatible_camera_formats()?;
-        let decodable_formats: Vec<_> = formats
-            .into_iter()
-            .filter(|format| {
-                use nokhwa::FormatDecoder;
-                RgbFormat::FORMATS.contains(&format.format())
-            })
-            .collect();
-        let selected = decodable_formats
-            .iter()
-            .min_by_key(|format| {
-                (
-                    format.format() != FrameFormat::MJPEG,
-                    u64::from(format.width().abs_diff(CAPTURE_WIDTH))
-                        + u64::from(format.height().abs_diff(CAPTURE_HEIGHT)),
-                    format.frame_rate().abs_diff(CAPTURE_FPS),
-                )
-            })
-            .copied()
-            .ok_or_else(|| {
-                CameraError::Configuration(format!("no RGB-decodable format for {device}"))
-            })?;
+        let selected = select_capture_format(formats, mode).ok_or_else(|| {
+            CameraError::Configuration(format!("no RGB-decodable format for {device}"))
+        })?;
         let mut camera = Camera::with_backend(
             index,
             RequestedFormat::new::<RgbFormat>(RequestedFormatType::Exact(selected)),
@@ -237,8 +260,29 @@ impl CameraCapture {
     /// # Errors
     /// Returns capture, decode, clock or conversion errors.
     pub fn capture(&mut self) -> Result<CapturedFrame, CameraError> {
-        self.read_raw_frame()?.convert(true)
+        self.read_raw_frame()?.convert(true, Vec::new())
     }
+}
+
+fn select_capture_format(
+    formats: impl IntoIterator<Item = CameraFormat>,
+    mode: CaptureMode,
+) -> Option<CameraFormat> {
+    use nokhwa::FormatDecoder;
+    let prefer_mjpeg_over_mode = mode == CaptureMode::default();
+    formats
+        .into_iter()
+        .filter(|format| RgbFormat::FORMATS.contains(&format.format()))
+        .min_by_key(|format| {
+            let is_not_mjpeg = format.format() != FrameFormat::MJPEG;
+            (
+                prefer_mjpeg_over_mode && is_not_mjpeg,
+                u64::from(format.width().abs_diff(mode.width))
+                    + u64::from(format.height().abs_diff(mode.height)),
+                format.frame_rate().abs_diff(mode.frames_per_second),
+                is_not_mjpeg,
+            )
+        })
 }
 
 impl RawCapturedFrame {
@@ -247,10 +291,18 @@ impl RawCapturedFrame {
     /// # Errors
     /// Returns decode or conversion errors.
     pub fn into_video(self) -> Result<CapturedFrame, CameraError> {
-        self.convert(false)
+        self.into_video_reusing(Vec::new())
     }
 
-    fn convert(self, include_jpeg: bool) -> Result<CapturedFrame, CameraError> {
+    /// Convert a video frame using storage recovered from an earlier I420 frame.
+    ///
+    /// # Errors
+    /// Returns decode or conversion errors.
+    pub fn into_video_reusing(self, storage: Vec<u8>) -> Result<CapturedFrame, CameraError> {
+        self.convert(false, storage)
+    }
+
+    fn convert(self, include_jpeg: bool, storage: Vec<u8>) -> Result<CapturedFrame, CameraError> {
         let conversion_started = Instant::now();
         // Nokhwa's optional MJPEG decoder and WebRTC both link JPEG symbols;
         // use the pure-Rust image decoder so they can coexist under strict linkers.
@@ -285,7 +337,7 @@ impl RawCapturedFrame {
             .as_raw()
             .get(..rgb_length)
             .ok_or(camera_media::MediaError::InvalidFrame)?;
-        let i420 = rgb_to_i420(rgb.width(), rgb.height(), pixels)?;
+        let i420 = rgb_to_i420_reusing(rgb.width(), rgb.height(), pixels, storage)?;
         let jpeg = if include_jpeg {
             rgb_to_jpeg(rgb.width(), rgb.height(), pixels)?
         } else {
@@ -317,6 +369,32 @@ impl Drop for CameraCapture {
 )]
 mod platform_tests {
     use super::*;
+
+    #[test]
+    fn smaller_capture_mode_can_select_a_native_format_over_mjpeg() {
+        use nokhwa::utils::Resolution;
+
+        let hd_mjpeg = CameraFormat::new(Resolution::new(1280, 720), FrameFormat::MJPEG, 30);
+        let smaller_30fps = CameraFormat::new(Resolution::new(640, 480), FrameFormat::YUYV, 30);
+        let smaller_15fps = CameraFormat::new(Resolution::new(640, 480), FrameFormat::YUYV, 15);
+        let formats = [hd_mjpeg, smaller_30fps, smaller_15fps];
+
+        assert_eq!(
+            select_capture_format(formats, CaptureMode::default()),
+            Some(hd_mjpeg)
+        );
+        assert_eq!(
+            select_capture_format(
+                formats,
+                CaptureMode {
+                    width: 640,
+                    height: 480,
+                    frames_per_second: 15
+                }
+            ),
+            Some(smaller_15fps)
+        );
+    }
 
     #[test]
     fn mjpeg_capture_converts_to_video_and_preserves_receipt_time() -> Result<(), CameraError> {

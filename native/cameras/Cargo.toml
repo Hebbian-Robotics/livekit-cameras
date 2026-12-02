@@ -11,12 +11,12 @@ keywords = ["camera", "webcam", "video", "capture", "robotics"]
 categories = ["multimedia::video"]
 
 [dependencies]
+camera-media = { path = "../camera-media", features = ["jpeg", "rgb-to-i420"] }
 clap = { version = "4.6.7", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # Update platform backend pins together and verify them on the native CI matrix.
 nokhwa = { version = "=0.10.11", default-features = false }
 thiserror = "2"
-yuv = "0.8.20"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nokhwa = { version = "=0.10.11", default-features = false, features = ["input-v4l"] }

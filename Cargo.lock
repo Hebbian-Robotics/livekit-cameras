@@ -229,9 +229,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
+name = "camera-media"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "thiserror 2.0.21",
+ "yuv",
+]
+
+[[package]]
 name = "cameras"
 version = "0.1.0"
 dependencies = [
+ "camera-media",
  "clap",
  "image",
  "nokhwa",
@@ -239,7 +249,6 @@ dependencies = [
  "nokhwa-bindings-windows",
  "thiserror 2.0.21",
  "tracing",
- "yuv",
 ]
 
 [[package]]
@@ -1459,7 +1468,7 @@ dependencies = [
 name = "livekit-camera-frames"
 version = "0.1.0"
 dependencies = [
- "cameras",
+ "camera-media",
  "image",
  "livekit",
  "thiserror 2.0.21",
@@ -1482,6 +1491,7 @@ dependencies = [
 name = "livekit-camera-publisher"
 version = "0.1.0"
 dependencies = [
+ "camera-media",
  "cameras",
  "clap",
  "livekit",
@@ -1495,7 +1505,7 @@ dependencies = [
 name = "livekit-camera-recorder"
 version = "0.1.0"
 dependencies = [
- "cameras",
+ "camera-media",
  "chrono",
  "livekit",
  "nix",

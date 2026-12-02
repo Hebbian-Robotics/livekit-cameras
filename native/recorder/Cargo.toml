@@ -11,7 +11,7 @@ keywords = ["livekit", "video", "recording", "h264", "robotics"]
 categories = ["multimedia::video"]
 
 [dependencies]
-cameras = { path = "../cameras" }
+camera-media = { path = "../camera-media" }
 chrono = "0.4"
 livekit = { version = "=0.11.0", features = ["rustls-tls-native-roots"] }
 thiserror = "2"

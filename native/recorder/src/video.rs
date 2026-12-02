@@ -3,7 +3,7 @@ use super::{
     nut::{NutReader, NutWriter},
     unix_nanoseconds,
 };
-use cameras::conversion::I420Frame;
+use camera_media::I420Frame;
 use livekit::webrtc::video_frame::VideoRotation;
 #[cfg(unix)]
 use nix::sys::signal::{Signal, kill};
@@ -343,7 +343,7 @@ impl CameraWriter {
         hardware: bool,
         archive: Arc<dyn VideoOutput>,
     ) -> Result<Self, RecorderError> {
-        cameras::validate_camera_name(&camera)?;
+        camera_media::validate_camera_name(&camera)?;
         Ok(Self {
             camera,
             hardware,

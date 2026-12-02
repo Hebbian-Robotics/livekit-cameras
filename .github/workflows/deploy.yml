@@ -24,6 +24,7 @@ jobs:
       pull-requests: read
     outputs:
       native: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.native == 'true' }}
+      native-packages: ${{ steps.scope.outputs.packages }}
       # Every main push needs a replacement artifact before older deployments can be skipped.
       browser: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || steps.filter.outputs.browser == 'true' }}
       docs: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.docs == 'true' }}
@@ -46,6 +47,30 @@ jobs:
               - 'rust-toolchain*'
               - '.github/workflows/**'
               - '!**/*.md'
+            media:
+              - 'native/camera-media/**'
+              - '!**/*.md'
+            capture:
+              - 'native/cameras/**'
+              - 'native/publisher/**'
+              - '!**/*.md'
+            recorder:
+              - 'native/recorder/**'
+              - '!**/*.md'
+            frames:
+              - 'native/frames/**'
+              - '!**/*.md'
+            invite:
+              - 'native/invite/**'
+              - '!**/*.md'
+            native-shared:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'clippy.toml'
+              - '.cargo/**'
+              - 'rust-toolchain*'
+              - '.github/workflows/**'
+              - '!**/*.md'
             browser:
               - '**'
               - '!native/**'
@@ -61,6 +86,37 @@ jobs:
               - '**/*.md'
               - 'LICENSE*'
               - 'NOTICE*'
+      # Capture-only pull requests cannot affect crates that no longer depend on
+      # capture, so they check only cameras and the publisher. Media types are
+      # shared, so media changes check every dependent. Shared Cargo configuration
+      # and non-pull-request events keep the full workspace scope.
+      - name: Select native package scope
+        id: scope
+        env:
+          MEDIA: ${{ steps.filter.outputs.media }}
+          CAPTURE: ${{ steps.filter.outputs.capture }}
+          RECORDER: ${{ steps.filter.outputs.recorder }}
+          FRAMES: ${{ steps.filter.outputs.frames }}
+          INVITE: ${{ steps.filter.outputs.invite }}
+          SHARED: ${{ steps.filter.outputs['native-shared'] }}
+        run: |
+          scope="--workspace"
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" && "$SHARED" != "true" ]]; then
+            names=""
+            [[ "$MEDIA" == "true" ]] && names="$names camera-media cameras livekit-camera-publisher livekit-camera-recorder livekit-camera-frames"
+            [[ "$CAPTURE" == "true" ]] && names="$names cameras livekit-camera-publisher"
+            [[ "$RECORDER" == "true" ]] && names="$names livekit-camera-recorder"
+            [[ "$FRAMES" == "true" ]] && names="$names livekit-camera-frames"
+            [[ "$INVITE" == "true" ]] && names="$names livekit-camera-invite"
+            if [[ -n "${names// /}" ]]; then
+              scope=""
+              for name in $(printf '%s\n' $names | sort -u); do
+                scope="$scope -p $name"
+              done
+              scope="${scope# }"
+            fi
+          fi
+          echo "packages=$scope" >> "$GITHUB_OUTPUT"
   native-policy:
     needs: changes
     if: needs.changes.outputs.native == 'true'
@@ -84,7 +140,14 @@ jobs:
       - name: Check native architecture
         run: |
           cargo deny --manifest-path native/cameras/Cargo.toml --config native/cameras/deny.toml --all-features --exclude-dev --locked check bans
+          cargo deny --manifest-path native/camera-media/Cargo.toml --config native/camera-media/deny.toml --all-features --exclude-dev --locked check bans
+          cargo deny --manifest-path native/frames/Cargo.toml --config native/frames/deny.toml --all-features --exclude-dev --locked check bans
+          cargo deny --manifest-path native/recorder/Cargo.toml --config native/recorder/deny.toml --all-features --exclude-dev --locked check bans
           cargo deny --manifest-path native/invite/Cargo.toml --config native/invite/deny.toml --all-features --exclude-dev --locked check bans
+      # Workspace builds unify the media encoder features, so the minimal
+      # configuration dependents actually compile needs its own check.
+      - name: Check featureless media crate
+        run: cargo check --locked -p camera-media
   native:
     needs: changes
     if: needs.changes.outputs.native == 'true'
@@ -183,12 +246,19 @@ jobs:
           key: ${{ matrix.os }}
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Pull requests check only the changed crates and their dependents; main
+      # and manual runs keep the full workspace.
       - name: Lint Rust
-        run: cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features ${{ needs.changes.outputs.native-packages }} -- -D warnings
+      # Whether the encoder conversion tests run in the scoped invocation depends
+      # on feature unification with whichever dependents are co-selected. Make
+      # the coverage explicit and deterministic instead.
+      - name: Test media encoders
+        run: cargo test --locked -p camera-media --all-features
       - name: Test native libraries
-        run: cargo test --locked --workspace
+        run: cargo test --locked ${{ needs.changes.outputs.native-packages }}
       - name: Build native executables
-        run: cargo build --locked --workspace
+        run: cargo build --locked ${{ needs.changes.outputs.native-packages }}
   validate:
     needs: changes
     if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.docs == 'true'

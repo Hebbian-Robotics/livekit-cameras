@@ -14,7 +14,7 @@ can also encode I420 frames directly.
 The default output names use LiveKit track SIDs, so several video tracks from one
 participant remain distinct. Override `VideoOutput::camera_name` to select a
 name based on participant identity and track SID, or return `None` to skip a track.
-Names must satisfy the camera crate's lowercase name rules and should be unique.
+Names must satisfy the camera-media crate's lowercase name rules and should be unique.
 Publisher timestamps, when
 present, are Unix microseconds; otherwise frame arrival time is used. These are
 not guaranteed exposure times or synchronized clocks. Frames can be dropped.
@@ -34,7 +34,9 @@ Call `stop.cancel()` from another task to finalize the recording. The packet
 callback receives Annex B H.264 with Unix nanosecond timestamps. Segment events
 report dimensions and boundaries; output implementations should synchronize their
 own writes. A track error is reported as a `CameraError` event, and other tracks
-continue recording.
+continue recording. `RecorderError::Media` carries camera-media validation
+failures; it replaces the former `RecorderError::Camera` variant, which carried
+a capture error. See the [camera-media migration notes](../camera-media/README.md#migrating-from-the-capture-crates-types).
 
 For Windows builds, set `RUSTFLAGS=-C target-feature=+crt-static` to match
 LiveKit's prebuilt WebRTC runtime. CI uses this setting when linking native tests

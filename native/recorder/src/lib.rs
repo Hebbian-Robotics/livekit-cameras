@@ -67,8 +67,8 @@ pub enum RecorderError {
     Task(#[from] tokio::task::JoinError),
     #[error("I/O: {0}")]
     Io(#[from] std::io::Error),
-    #[error("camera: {0}")]
-    Camera(#[from] cameras::CameraError),
+    #[error("media: {0}")]
+    Media(#[from] camera_media::MediaError),
     #[error("invalid recording data: {0}")]
     InvalidData(String),
     #[error("{operation} exited with {status}")]

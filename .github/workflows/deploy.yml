@@ -146,9 +146,14 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.linux-packages.outputs.cache-key != '' && steps.linux-package-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
+          declare -A required_archives=()
+          while IFS= read -r archive_name; do
+            required_archives["$archive_name"]=1
+          done < "$RUNNER_TEMP/native-apt-plan"
           for package_archive in "$RUNNER_TEMP/native-apt-archives/"*.deb; do
             [[ -f "$package_archive" ]] || continue
-            if ! rg --fixed-strings --line-regexp --quiet -- "${package_archive##*/}" "$RUNNER_TEMP/native-apt-plan"; then
+            archive_name=${package_archive##*/}
+            if [[ ${required_archives[$archive_name]:-} != 1 ]]; then
               rm -- "$package_archive"
             fi
           done

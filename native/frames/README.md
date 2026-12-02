@@ -47,10 +47,11 @@ Start a local LiveKit development server on port 7880. Supply
 permission) for the same test room, then run:
 
 ```sh
-cargo test -p livekit-camera-frames --test room -- --ignored
+cargo test -p livekit-camera-frames --features room-integration --test room -- --ignored
 ```
 
 This publishes generated video without opening a camera. It checks separate
 tracks, late arrival, image availability, unsubscription and cancellation cleanup.
-The normal workspace suite also checks latest-image replacement, shared readers
-and all four rotations by decoding the resulting JPEG pixels.
+The normal workspace suite skips linking the live-room test. It checks
+latest-image replacement, shared readers and all four rotations by decoding the
+resulting JPEG pixels.

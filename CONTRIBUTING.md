@@ -75,7 +75,8 @@ Cargo manifests and lockfile. The native matrix installs the exact Rust version
 specified in the workflow in its own Rustup directory. Compiler variables are set
 before restoring the cache, including Windows' static runtime flag. A separate
 Linux job checks formatting and dependency rules with prebuilt tools. The browser
-job caches pnpm's store. Only main-branch Rust jobs save caches; pull requests can
+job caches pnpm's store. Ubuntu caches the package archives in its current APT
+install plan. Main-branch jobs save the native caches, and pull requests can
 restore them.
 A cold run still compiles dependencies, and cached runs still execute tests and
 build the native executables. Superseded pull-request runs are cancelled. Main

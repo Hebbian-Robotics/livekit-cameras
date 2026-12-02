@@ -247,12 +247,16 @@ jobs:
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Pull requests check only the changed crates and their dependents; main
-      # and manual runs keep the full workspace. --all-features exercises the
-      # media encoders that dependents otherwise leave disabled.
+      # and manual runs keep the full workspace.
       - name: Lint Rust
         run: cargo clippy --locked --all-targets --all-features ${{ needs.changes.outputs.native-packages }} -- -D warnings
+      # Whether the encoder conversion tests run in the scoped invocation depends
+      # on feature unification with whichever dependents are co-selected. Make
+      # the coverage explicit and deterministic instead.
+      - name: Test media encoders
+        run: cargo test --locked -p camera-media --all-features
       - name: Test native libraries
-        run: cargo test --locked --all-features ${{ needs.changes.outputs.native-packages }}
+        run: cargo test --locked ${{ needs.changes.outputs.native-packages }}
       - name: Build native executables
         run: cargo build --locked ${{ needs.changes.outputs.native-packages }}
   validate:

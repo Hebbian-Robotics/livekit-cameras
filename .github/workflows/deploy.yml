@@ -119,8 +119,10 @@ jobs:
           read -r -a native_packages <<< "$LINUX_NATIVE_PACKAGES"
           mkdir -p "$RUNNER_TEMP/native-apt-archives"
           package_archives=$(sudo apt-get -o "Dir::Cache::archives=$RUNNER_TEMP/native-apt-archives" \
-            --print-uris --yes --no-install-recommends install "${native_packages[@]}" | sed -n "/^'/p" | LC_ALL=C sort)
+            --print-uris --yes --no-install-recommends install "${native_packages[@]}" |
+            sed -n "/^'/s/^[^[:blank:]]*[[:blank:]]*//p" | LC_ALL=C sort)
           if [[ -n "$package_archives" ]]; then
+            printf '%s\n' "$package_archives" | cut -d ' ' -f 1 > "$RUNNER_TEMP/native-apt-plan"
             package_digest=$(printf '%s\n' "$package_archives" | sha256sum)
             printf 'cache-key=apt-%s-%s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "${package_digest%% *}" >> "$GITHUB_OUTPUT"
           fi
@@ -131,6 +133,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/native-apt-archives/*.deb
           key: ${{ steps.linux-packages.outputs.cache-key }}
+          restore-keys: apt-${{ runner.os }}-${{ runner.arch }}-
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         shell: bash
@@ -139,6 +142,16 @@ jobs:
           sudo apt-get -o "Dir::Cache::archives=$RUNNER_TEMP/native-apt-archives" \
             -o APT::Keep-Downloaded-Packages=true \
             --yes --no-install-recommends install "${native_packages[@]}"
+      - name: Remove unused Linux package archives
+        if: github.ref == 'refs/heads/main' && steps.linux-packages.outputs.cache-key != '' && steps.linux-package-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          for package_archive in "$RUNNER_TEMP/native-apt-archives/"*.deb; do
+            [[ -f "$package_archive" ]] || continue
+            if ! rg --fixed-strings --line-regexp --quiet -- "${package_archive##*/}" "$RUNNER_TEMP/native-apt-plan"; then
+              rm -- "$package_archive"
+            fi
+          done
       - name: Save Linux package archives
         if: github.ref == 'refs/heads/main' && steps.linux-packages.outputs.cache-key != '' && steps.linux-package-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

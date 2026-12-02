@@ -9,6 +9,20 @@ use crate::MediaError;
 /// Returns `InvalidFrame` for empty dimensions, overflow or mismatched storage.
 #[cfg(feature = "rgb-to-i420")]
 pub fn rgb_to_i420(width: u32, height: u32, rgb: &[u8]) -> Result<I420Frame, MediaError> {
+    rgb_to_i420_reusing(width, height, rgb, Vec::new())
+}
+
+/// Convert packed RGB to limited-range BT.601 I420, reusing the supplied storage.
+///
+/// # Errors
+/// Returns `InvalidFrame` for empty dimensions, overflow or mismatched storage.
+#[cfg(feature = "rgb-to-i420")]
+pub fn rgb_to_i420_reusing(
+    width: u32,
+    height: u32,
+    rgb: &[u8],
+    mut data: Vec<u8>,
+) -> Result<I420Frame, MediaError> {
     let width_pixels = usize::try_from(width).map_err(|_| MediaError::InvalidFrame)?;
     let height_pixels = usize::try_from(height).map_err(|_| MediaError::InvalidFrame)?;
     let pixel_count = width_pixels
@@ -26,7 +40,7 @@ pub fn rgb_to_i420(width: u32, height: u32, rgb: &[u8]) -> Result<I420Frame, Med
         .checked_mul(2)
         .and_then(|chroma| pixel_count.checked_add(chroma))
         .ok_or(MediaError::InvalidFrame)?;
-    let mut data = vec![0; frame_length];
+    data.resize(frame_length, 0);
     let (y_plane, chroma_planes) = data.split_at_mut(pixel_count);
     let (u_plane, v_plane) = chroma_planes.split_at_mut(chroma_count);
     let mut image = yuv::YuvPlanarImageMut {
@@ -86,10 +100,10 @@ pub fn rgb_to_jpeg(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, Media
     reason = "Test assertions fail immediately on unexpected outcomes"
 )]
 mod tests {
-    #[cfg(feature = "rgb-to-i420")]
-    use super::rgb_to_i420;
     #[cfg(feature = "jpeg")]
     use super::rgb_to_jpeg;
+    #[cfg(feature = "rgb-to-i420")]
+    use super::{rgb_to_i420, rgb_to_i420_reusing};
     #[cfg(any(feature = "jpeg", feature = "rgb-to-i420"))]
     use crate::MediaError;
 
@@ -132,11 +146,10 @@ mod tests {
     #[test]
     fn mixed_block_averages_chroma_and_odd_edges_keep_samples() -> Result<(), MediaError> {
         let rgb = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
-        assert_samples_close(
-            &rgb_to_i420(2, 2, &rgb)?.data,
-            &[81, 145, 41, 235, 128, 128],
-        );
-        assert_eq!(rgb_to_i420(1, 1, &[0, 0, 0])?.data, [16, 128, 128]);
+        let converted = rgb_to_i420(2, 2, &rgb)?;
+        assert_samples_close(&converted.data, &[81, 145, 41, 235, 128, 128]);
+        let resized = rgb_to_i420_reusing(1, 1, &[0, 0, 0], converted.data)?;
+        assert_eq!(resized.data, [16, 128, 128]);
         assert!(matches!(
             rgb_to_i420(2, 2, &[0; 3]),
             Err(MediaError::InvalidFrame)

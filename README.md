@@ -94,9 +94,15 @@ cargo run --release -p livekit-camera-publisher -- --name front --device /dev/vi
 cargo run -p cameras -- list
 ```
 
-It publishes the newest frame at up to 15 fps, without simulcast. Persistent
-device identifiers reconnect; numeric indices stop on failure to avoid selecting
-a different camera. Capture runs in a subprocess so blocked reads can be stopped.
+The publisher logs the camera's negotiated mode and publishes the newest
+frame at up to 15 fps by default, without simulcast. Set
+`--camera-width 640 --camera-height 480 --camera-fps 15` to prefer a smaller
+capture mode. The driver selects from modes the camera supports.
+If the camera delivers frames faster than the requested rate,
+the capture worker drains them and skips excess frames before decoding.
+Persistent device identifiers reconnect. Numeric indices stop on failure to
+avoid selecting a different camera. Capture runs in a subprocess so blocked
+reads can be stopped.
 See [native publisher integration](native/publisher/README.md) before embedding it.
 
 For the upstream SDK and examples, see

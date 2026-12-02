@@ -1,6 +1,6 @@
 use crate::{
     capture::{CaptureWorker, CapturedI420Frame},
-    config::CameraConfiguration,
+    config::{CameraConfiguration, frame_interval},
     diagnostics::PublishingDiagnostics,
     error::PublisherError,
 };
@@ -13,16 +13,12 @@ use livekit::{
         video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
     },
 };
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::{
     sync::{mpsc, watch},
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
-
-const MAXIMUM_FRAMES_PER_SECOND: u32 = 15;
-const FRAME_INTERVAL: Duration =
-    Duration::from_nanos(1_000_000_000_u64.div_ceil(MAXIMUM_FRAMES_PER_SECOND as u64));
 
 /// Observable publication transitions within one room connection.
 #[derive(Debug, Clone, Copy)]
@@ -103,6 +99,8 @@ async fn publish_frames(
     let participant = room.local_participant();
     let mut diagnostics = None;
     let mut source: Option<NativeVideoSource> = None;
+    let maximum_frames_per_second = camera.publishing.capture.mode().frames_per_second;
+    let publish_interval = frame_interval(maximum_frames_per_second);
     let mut next_publish_at = Instant::now();
     loop {
         tokio::select! {
@@ -149,7 +147,7 @@ async fn publish_frames(
                 video_codec: camera.publishing.codec.livekit_codec(),
                 simulcast: false,
                 video_encoding: Some(VideoEncoding {
-                    max_framerate: f64::from(MAXIMUM_FRAMES_PER_SECOND),
+                    max_framerate: f64::from(maximum_frames_per_second),
                     max_bitrate: 1_500_000,
                 }),
                 frame_metadata_features: metadata_features,
@@ -181,7 +179,7 @@ async fn publish_frames(
                 diagnostics.record_submission(frame.captured_at_unix_ns);
             }
             // Schedule from actual submission, so slow reads/encodes never cause catch-up bursts.
-            next_publish_at = Instant::now() + FRAME_INTERVAL;
+            next_publish_at = Instant::now() + publish_interval;
         }
     }
 }

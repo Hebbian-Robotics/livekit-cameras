@@ -71,9 +71,12 @@ any older browser deployment it supersedes. Manual workflow runs always run ever
 check.
 
 Rust dependency artifacts are cached by platform, compiler/toolchain settings,
-Cargo manifests and lockfile. Compiler variables are set before restoring the
-cache, including Windows' static runtime flag. The browser job caches pnpm's
-store. Only main-branch Rust jobs save caches; pull requests can restore them.
+Cargo manifests and lockfile. The native matrix installs the exact Rust version
+specified in the workflow in its own Rustup directory. Compiler variables are set
+before restoring the cache, including Windows' static runtime flag. A separate
+Linux job checks formatting and dependency rules with prebuilt tools. The browser
+job caches pnpm's store. Only main-branch Rust jobs save caches; pull requests can
+restore them.
 A cold run still compiles dependencies, and cached runs still execute tests and
 build the native executables. Superseded pull-request runs are cancelled. Main
 runs finish independently so a later documentation-only push cannot cancel an

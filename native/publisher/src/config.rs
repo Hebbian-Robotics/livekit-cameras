@@ -47,7 +47,7 @@ impl CameraConfiguration {
     /// # Errors
     /// Returns an error for an invalid name or an empty explicit selector.
     pub fn for_device(name: String, device: CameraDevice) -> Result<Self, PublisherError> {
-        cameras::validate_camera_name(&name)?;
+        camera_media::validate_camera_name(&name)?;
         if matches!(&device, CameraDevice::Selector(selector) if selector.is_empty()) {
             return Err(PublisherError::Configuration(
                 "camera device cannot be empty".into(),

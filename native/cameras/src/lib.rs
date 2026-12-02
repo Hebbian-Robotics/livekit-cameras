@@ -272,7 +272,7 @@ impl RawCapturedFrame {
                 .into_rgb8();
             let resolution = self.buffer.resolution();
             if decoded.width() != resolution.width() || decoded.height() != resolution.height() {
-                return Err(CameraError::InvalidFrame);
+                return Err(camera_media::MediaError::InvalidFrame.into());
             }
             decoded
         } else {
@@ -280,11 +280,11 @@ impl RawCapturedFrame {
         };
         // ImageBuffer permits trailing bytes; encode only its declared pixels.
         let rgb_length = usize::try_from(u64::from(rgb.width()) * u64::from(rgb.height()) * 3)
-            .map_err(|_| CameraError::InvalidFrame)?;
+            .map_err(|_| camera_media::MediaError::InvalidFrame)?;
         let pixels = rgb
             .as_raw()
             .get(..rgb_length)
-            .ok_or(CameraError::InvalidFrame)?;
+            .ok_or(camera_media::MediaError::InvalidFrame)?;
         let i420 = rgb_to_i420(rgb.width(), rgb.height(), pixels)?;
         let jpeg = if include_jpeg {
             rgb_to_jpeg(rgb.width(), rgb.height(), pixels)?

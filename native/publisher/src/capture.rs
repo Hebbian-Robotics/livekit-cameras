@@ -2,7 +2,8 @@ use crate::{
     config::{CameraConfiguration, CameraDevice, ReopenPolicy},
     error::PublisherError,
 };
-use cameras::{CameraCapture, RawCapturedFrame, conversion::I420Frame};
+use camera_media::I420Frame;
+use cameras::{CameraCapture, RawCapturedFrame};
 use clap::Parser;
 use std::{
     io::Write,
@@ -160,19 +161,7 @@ async fn read_frame(
     };
     let height = output.read_u32_le().await?;
     let captured_at_unix_ns = output.read_u128_le().await?;
-    let width_pixels = usize::try_from(width).map_err(|_| cameras::CameraError::InvalidFrame)?;
-    let height_pixels = usize::try_from(height).map_err(|_| cameras::CameraError::InvalidFrame)?;
-    let plane_length = width_pixels
-        .checked_mul(height_pixels)
-        .ok_or(cameras::CameraError::InvalidFrame)?;
-    let chroma_length = width_pixels
-        .div_ceil(2)
-        .checked_mul(height_pixels.div_ceil(2))
-        .ok_or(cameras::CameraError::InvalidFrame)?;
-    let length = chroma_length
-        .checked_mul(2)
-        .and_then(|chroma| plane_length.checked_add(chroma))
-        .ok_or(cameras::CameraError::InvalidFrame)?;
+    let length = camera_media::i420_data_len(width, height)?;
     let mut data = vec![0; length];
     output.read_exact(&mut data).await?;
     let i420 = I420Frame {
@@ -204,7 +193,7 @@ struct CaptureArguments {
 pub fn run_capture_process() -> Result<(), PublisherError> {
     let arguments = CaptureArguments::parse_from(std::env::args_os().skip(1));
     let supervisor = arguments.supervisor;
-    cameras::validate_camera_name(&arguments.name)?;
+    camera_media::validate_camera_name(&arguments.name)?;
     #[cfg(unix)]
     watch_supervisor(supervisor)?;
     let device = if arguments.avfoundation_id {

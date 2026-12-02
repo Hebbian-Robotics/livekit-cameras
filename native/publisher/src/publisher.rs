@@ -190,7 +190,7 @@ fn livekit_frame(
     frame: &crate::capture::CapturedI420Frame,
 ) -> Result<VideoFrame<I420Buffer>, PublisherError> {
     let planes = frame.i420.planes()?;
-    // Explicit packed strides match the cameras crate's I420 plane layout.
+    // Explicit packed strides match the shared I420 plane layout.
     let mut buffer = I420Buffer::with_strides(
         frame.i420.width,
         frame.i420.height,

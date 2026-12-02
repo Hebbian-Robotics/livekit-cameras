@@ -42,6 +42,9 @@ cargo install cargo-machete --version 0.9.2 --locked
 cargo install cargo-deny --version 0.20.2 --locked
 cargo machete --with-metadata --skip-target-dir
 cargo deny --manifest-path native/cameras/Cargo.toml --config native/cameras/deny.toml --all-features --exclude-dev --locked check bans
+cargo deny --manifest-path native/camera-media/Cargo.toml --config native/camera-media/deny.toml --all-features --exclude-dev --locked check bans
+cargo deny --manifest-path native/frames/Cargo.toml --config native/frames/deny.toml --all-features --exclude-dev --locked check bans
+cargo deny --manifest-path native/recorder/Cargo.toml --config native/recorder/deny.toml --all-features --exclude-dev --locked check bans
 cargo deny --manifest-path native/invite/Cargo.toml --config native/invite/deny.toml --all-features --exclude-dev --locked check bans
 cargo fmt
 CXX=clang++-21 cargo clippy --workspace --all-targets --all-features -- -D warnings
@@ -62,7 +65,13 @@ so contributors and portable builds can use their platform defaults.
 ## CI scope and caching
 
 Native source, Cargo configuration, lockfiles and workflow changes run the Rust
-matrix on all three operating systems. Browser inputs run lint, tests and a
+matrix on all three operating systems. Pull requests scope the native checks to
+what changed: capture changes in `native/cameras` or `native/publisher` check
+only cameras and the publisher, since their media consumers no longer depend on
+capture; `native/camera-media` changes check every dependent crate; recorder,
+frames and invite changes check their own crate. Shared Cargo configuration and
+workflow changes check the full workspace. Main-branch pushes and manual runs
+always run the full native matrix. Browser inputs run lint, tests and a
 build that includes typechecking. Documentation-only pull requests run link checks
 and Biome without compiling Rust or building the browser app. Every main-branch
 push runs browser validation and prepares a Pages deployment, including pushes

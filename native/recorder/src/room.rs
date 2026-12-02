@@ -1,5 +1,5 @@
 use crate::{CameraWriter, RecorderError, VideoEvent, VideoOutput, unix_nanoseconds};
-use cameras::conversion::I420Frame;
+use camera_media::I420Frame;
 use livekit::{
     Room, RoomEvent, RoomOptions,
     track::{RemoteTrack, RemoteVideoTrack},
@@ -109,7 +109,7 @@ pub async fn record_room(
                 else {
                     continue;
                 };
-                if cameras::validate_camera_name(&camera_name).is_err() {
+                if camera_media::validate_camera_name(&camera_name).is_err() {
                     continue;
                 }
                 let previous_track = recorders.iter().find_map(|(sid, recorder)| {

@@ -1,0 +1,5 @@
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+# The subscriber consumes shared media types only; capture hardware stays out of its tree.
+deny = ["cameras", "nokhwa"]

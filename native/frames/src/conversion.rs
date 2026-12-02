@@ -69,7 +69,7 @@ fn encode_jpeg(
             rgb[target..target + 3].copy_from_slice(&rgba[source..source + 3]);
         }
     }
-    cameras::conversion::rgb_to_jpeg(out_width, out_height, &rgb).ok()
+    camera_media::rgb_to_jpeg(out_width, out_height, &rgb).ok()
 }
 
 #[cfg(test)]

@@ -6,6 +6,8 @@ pub enum CameraError {
     Io(#[from] std::io::Error),
     #[error("JPEG conversion: {0}")]
     Image(#[from] image::ImageError),
+    #[error(transparent)]
+    Media(#[from] camera_media::MediaError),
     #[error("invalid camera configuration: {0}")]
     Configuration(String),
     #[error("camera permission denied or initialization failed")]
@@ -14,8 +16,6 @@ pub enum CameraError {
     InitializationDisconnected,
     #[error("this platform has no supported native camera backend")]
     UnsupportedPlatform,
-    #[error("invalid RGB frame: expected nonzero dimensions and width * height * 3 bytes")]
-    InvalidFrame,
     #[error("system clock is before the Unix epoch: {0}")]
     Clock(#[from] std::time::SystemTimeError),
 }

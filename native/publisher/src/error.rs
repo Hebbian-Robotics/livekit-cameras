@@ -2,6 +2,8 @@
 pub enum PublisherError {
     #[error(transparent)]
     Camera(#[from] cameras::CameraError),
+    #[error(transparent)]
+    Media(#[from] camera_media::MediaError),
     #[error("LiveKit room: {0}")]
     Room(#[from] livekit::RoomError),
     #[error("invalid configuration: {0}")]

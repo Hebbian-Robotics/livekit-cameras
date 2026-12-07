@@ -58,8 +58,8 @@ real devices and rooms you tested; CI does not validate hardware encoders or
 physical cameras.
 
 Run `cargo upgrade --dry-run --incompatible --pinned` to review newer releases.
-Update the LiveKit SDK and signaling dependency together, and verify capture
-backend changes on the OS matrix. Keep linker and sccache choices machine-local
+Review the resolved signaling version when updating the LiveKit SDK, and verify
+capture backend changes on the OS matrix. Keep linker and sccache choices machine-local
 so contributors and portable builds can use their platform defaults.
 
 ## CI scope and caching

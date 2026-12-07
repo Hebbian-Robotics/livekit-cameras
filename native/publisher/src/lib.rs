@@ -5,3 +5,4 @@ pub mod config;
 mod diagnostics;
 pub mod error;
 pub mod publisher;
+pub mod usb_camera;

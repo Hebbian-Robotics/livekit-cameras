@@ -1,0 +1,54 @@
+name: Build the Linux ARM64 camera publisher
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publisher:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      CXX: clang++-21
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo 'deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends clang-21 libclang-21-dev libglib2.0-dev
+      - name: Build and smoke test the publisher
+        run: |
+          cargo build --locked --release -p livekit-camera-publisher
+          target/release/livekit-camera-publisher --help
+          mkdir -p dist
+          tar -C target/release -czf dist/livekit-camera-publisher-linux-arm64.tar.gz livekit-camera-publisher
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: livekit-camera-publisher-linux-arm64
+          path: dist/livekit-camera-publisher-linux-arm64.tar.gz
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'release'
+    needs: publisher
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: livekit-camera-publisher-linux-arm64
+      - name: Attach the publisher to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" livekit-camera-publisher-linux-arm64.tar.gz

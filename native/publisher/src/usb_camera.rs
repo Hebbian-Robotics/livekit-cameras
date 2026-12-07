@@ -163,8 +163,8 @@ mod tests {
     }
 
     #[test]
-    fn mac_capture_id_follows_the_selected_usb_port() {
-        let identity: UsbCameraIdentity = "1234:abcd:TEAM_CAMERA".parse().unwrap();
+    fn mac_capture_id_follows_the_selected_usb_port() -> io::Result<()> {
+        let identity: UsbCameraIdentity = "1234:abcd:TEAM_CAMERA".parse()?;
         assert_eq!(
             avfoundation_id(&identity, 0x1460_0000),
             0x1460_0000_1234_abcd
@@ -173,29 +173,31 @@ mod tests {
             avfoundation_id(&identity, 0x1470_0000),
             0x1470_0000_1234_abcd
         );
+        Ok(())
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_capture_nodes_follow_the_matching_usb_parent() {
+    fn linux_capture_nodes_follow_the_matching_usb_parent() -> io::Result<()> {
         use std::{fs, os::unix::fs::symlink};
 
-        let test_dir = tempfile::tempdir().unwrap();
+        let test_dir = tempfile::tempdir()?;
         let wrist = test_dir.path().join("wrist");
         let laptop = test_dir.path().join("laptop");
         for physical_device in [&wrist, &laptop] {
-            fs::create_dir_all(physical_device.join("interface")).unwrap();
+            fs::create_dir_all(physical_device.join("interface"))?;
         }
-        let nodes =
-            [("video0", &laptop), ("video2", &wrist), ("video3", &wrist)].map(|(name, device)| {
-                let node = test_dir.path().join(name);
-                fs::create_dir(&node).unwrap();
-                symlink(device.join("interface"), node.join("device")).unwrap();
-                node
-            });
+        let mut nodes = Vec::new();
+        for (name, device) in [("video0", &laptop), ("video2", &wrist), ("video3", &wrist)] {
+            let node = test_dir.path().join(name);
+            fs::create_dir(&node)?;
+            symlink(device.join("interface"), node.join("device"))?;
+            nodes.push(node);
+        }
         assert_eq!(
             linux_capture_indices(nodes.into_iter(), &wrist).collect::<Vec<_>>(),
             [2, 3],
         );
+        Ok(())
     }
 }

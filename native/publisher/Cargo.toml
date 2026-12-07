@@ -15,8 +15,6 @@ camera-media = { path = "../camera-media" }
 cameras = { path = "../cameras" }
 clap = { version = "4.6.7", features = ["derive", "env"] }
 livekit = { version = "=0.11.0", features = ["rustls-tls-native-roots"] }
-# This SDK release requires the matching signaling release.
-livekit-signaling = "=0.2.0"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time", "process", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
@@ -24,6 +22,11 @@ tokio-util = { version = "0.7", features = ["rt"] }
 [lints]
 workspace = true
 
-[package.metadata.cargo-machete]
-# Pins the signaling release required by the LiveKit SDK; it is used transitively.
-ignored = ["livekit-signaling"]
+[target.'cfg(target_os = "linux")'.dependencies]
+v4l = "0.14"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+nusb = "0.2.9"
+
+[dev-dependencies]
+tempfile = "3"

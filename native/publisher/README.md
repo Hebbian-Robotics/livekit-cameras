@@ -29,6 +29,12 @@ The SDK selects the encoder automatically and may fall back if the requested
 codec is unavailable. The CLI also accepts `LIVEKIT_CAMERA_CODEC=h264`.
 Library callers set `CameraConfiguration.publishing` using `PublishingOptions`.
 
+On Linux and macOS, library callers can parse `VID:PID:USB_SERIAL` as a
+`usb_camera::UsbCameraIdentity` and call `usb_camera::resolve` before opening
+capture. The resolver reports disconnected or ambiguous matches so callers can
+choose how to retry. Resolve again after capture loss to follow the same device
+if its platform selector changes.
+
 Once publishing starts, one statistics request reports the negotiated codec and
 encoder implementation, or says they are unavailable. Requesting H.264 does not
 prove that hardware encoding is active.

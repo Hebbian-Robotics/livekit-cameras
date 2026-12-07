@@ -1,23 +1,8 @@
 name: Build the Linux ARM64 camera publisher
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - native/publisher/**
-      - native/cameras/**
-      - native/camera-media/**
-      - Cargo.toml
-      - Cargo.lock
-      - .github/workflows/linux-arm64-publisher.yml
-  pull_request:
-    paths:
-      - native/publisher/**
-      - native/cameras/**
-      - native/camera-media/**
-      - Cargo.toml
-      - Cargo.lock
-      - .github/workflows/linux-arm64-publisher.yml
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -52,3 +37,18 @@ jobs:
           name: livekit-camera-publisher-linux-arm64
           path: dist/livekit-camera-publisher-linux-arm64.tar.gz
           if-no-files-found: error
+  release:
+    if: github.event_name == 'release'
+    needs: publisher
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: livekit-camera-publisher-linux-arm64
+      - name: Attach the publisher to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" livekit-camera-publisher-linux-arm64.tar.gz

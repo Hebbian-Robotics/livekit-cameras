@@ -85,7 +85,10 @@ for the underlying model.
 
 ## Native camera publisher
 
-The Rust publisher accepts a pre-issued camera-publishing token:
+The Rust publisher accepts a pre-issued camera-publishing token. Linux ARM64
+release builds are attached to the [GitHub releases](https://github.com/Hebbian-Robotics/livekit-cameras/releases).
+For a non-release test, run the Linux ARM64 publisher workflow manually and
+download its artifact. To build and run from source:
 
 ```sh
 export LIVEKIT_URL='wss://your-project.livekit.cloud'

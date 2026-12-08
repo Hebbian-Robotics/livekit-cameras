@@ -30,17 +30,11 @@ struct Arguments {
 /// Invalid command-line input and help are handled by Clap.
 ///
 /// # Errors
-/// Returns an error if the runtime, camera, or LiveKit publication fails.
-pub fn run_from(
+/// Returns an error if capture or publication fails.
+pub async fn run_from(
     arguments: impl IntoIterator<Item = OsString>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?
-        .block_on(publish(Arguments::parse_from(arguments)))
-}
-
-async fn publish(arguments: Arguments) -> Result<(), Box<dyn std::error::Error>> {
+    let arguments = Arguments::parse_from(arguments);
     let mut camera = CameraConfiguration::new(arguments.name, arguments.device)?;
     camera.publishing = arguments.publishing;
     cameras::initialize()?;

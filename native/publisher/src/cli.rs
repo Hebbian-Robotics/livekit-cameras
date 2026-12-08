@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 
-use crate::{config::CameraConfiguration, publisher};
+use crate::{config::CameraConfiguration, error::PublisherError, publisher};
 use clap::Parser;
 use tokio_util::sync::CancellationToken;
 
@@ -31,9 +31,7 @@ struct Arguments {
 ///
 /// # Errors
 /// Returns an error if capture or publication fails.
-pub async fn run_from(
-    arguments: impl IntoIterator<Item = OsString>,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn run_from(arguments: impl IntoIterator<Item = OsString>) -> Result<(), PublisherError> {
     let arguments = Arguments::parse_from(arguments);
     let mut camera = CameraConfiguration::new(arguments.name, arguments.device)?;
     camera.publishing = arguments.publishing;

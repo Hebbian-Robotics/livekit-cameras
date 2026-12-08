@@ -11,5 +11,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
-        .block_on(cli::run_from(std::env::args_os()))
+        .block_on(cli::run_from(std::env::args_os()))?;
+    Ok(())
 }

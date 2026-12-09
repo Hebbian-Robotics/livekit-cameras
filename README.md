@@ -97,6 +97,12 @@ cargo run --release -p livekit-camera-publisher -- --name front --device /dev/vi
 cargo run -p cameras -- list
 ```
 
+To share one camera across rooms on the same LiveKit server, set
+`LIVEKIT_TOKEN` to a comma-separated list of publishing tokens, one per room.
+The publisher opens the camera once and publishes the same named feed to each
+room. Each room still uses its own encoding and upload. If one room fails, the
+remaining feeds keep running.
+
 The publisher logs the camera's negotiated mode and publishes the newest
 frame at up to 15 fps by default, without simulcast. Set
 `--camera-width 640 --camera-height 480 --camera-fps 15` to prefer a smaller

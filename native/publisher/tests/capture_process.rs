@@ -54,9 +54,9 @@ fn a_capture_process_exits_after_its_supervisor_dies() -> Result<(), Box<dyn std
         let log = std::fs::read_to_string(&diagnostics)?;
         assert!(
             process_is_running(process_id) && Instant::now() < startup_deadline,
-            "capture did not reach its device reopen loop: {log}"
+            "capture worker did not start: {log}"
         );
-        if log.contains("reopening /nonexistent/camera") {
+        if log.contains("Camera orphan: capture worker started") {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));

@@ -216,6 +216,7 @@ pub fn run_capture_process() -> Result<(), PublisherError> {
     } else {
         CameraDevice::Selector(arguments.device)
     };
+    eprintln!("Camera {}: capture worker started", arguments.name);
     cameras::initialize()?;
     let mode = arguments.capture.mode();
     let reopen_policy = device.reopen_policy();

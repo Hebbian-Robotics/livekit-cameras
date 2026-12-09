@@ -105,10 +105,13 @@ remaining feeds keep running.
 
 The publisher logs the camera's negotiated mode and publishes the newest
 frame at up to 15 fps by default, without simulcast. Set
-`--camera-width 640 --camera-height 480 --camera-fps 15` to prefer a smaller
-capture mode. The driver selects from modes the camera supports.
-If the camera delivers frames faster than the requested rate,
-the capture worker drains them and skips excess frames before decoding.
+`--camera-width 640 --camera-height 360 --camera-capture-fps 30 --camera-stream-fps 8`
+to request a 640×360 camera mode at 30 fps and publish at up to 8 fps. The
+driver selects from the modes the camera supports. The streaming limit caps
+decoding and publishing, while the capture worker keeps draining the native
+camera at its negotiated rate. Both settings default to 15 fps and can be set
+independently. Use `LIVEKIT_CAMERA_CAPTURE_FPS` for the capture preference and
+`LIVEKIT_CAMERA_STREAM_FPS` for the streaming limit.
 Persistent device identifiers reconnect. Numeric indices stop on failure to
 avoid selecting a different camera. Capture runs in a subprocess so blocked
 reads can be stopped.

@@ -55,21 +55,13 @@ pub async fn publish_camera_to_rooms(
     access_tokens: &[impl AsRef<str>],
     stopped: CancellationToken,
 ) -> Result<(), PublisherError> {
-    if access_tokens.is_empty()
-        || access_tokens
-            .iter()
-            .any(|token| token.as_ref().trim().is_empty())
-    {
-        return Err(PublisherError::Configuration(
-            "provide a publishing token for every destination room".to_owned(),
-        ));
-    }
+    let access_tokens = publishing_tokens(access_tokens)?;
     let capture = CaptureWorker::start(&camera)?;
     let publication_stopped = stopped.child_token();
     let publications = publish_to_rooms(
         Arc::new(camera),
         server_url,
-        access_tokens,
+        &access_tokens,
         capture.frames.clone(),
         &publication_stopped,
     );
@@ -86,10 +78,23 @@ pub async fn publish_camera_to_rooms(
     capture_result
 }
 
+fn publishing_tokens(access_tokens: &[impl AsRef<str>]) -> Result<Vec<&str>, PublisherError> {
+    let tokens = access_tokens
+        .iter()
+        .map(|token| token.as_ref().trim())
+        .collect::<Vec<_>>();
+    if tokens.is_empty() || tokens.contains(&"") {
+        return Err(PublisherError::Configuration(
+            "provide a publishing token for every destination room".to_owned(),
+        ));
+    }
+    Ok(tokens)
+}
+
 async fn publish_to_rooms(
     camera: Arc<CameraConfiguration>,
     server_url: &str,
-    access_tokens: &[impl AsRef<str>],
+    access_tokens: &[&str],
     frames: watch::Receiver<Option<Arc<CapturedI420Frame>>>,
     stopped: &CancellationToken,
 ) -> Result<(), PublisherError> {
@@ -97,7 +102,7 @@ async fn publish_to_rooms(
     for (index, token) in access_tokens.iter().enumerate() {
         let camera = Arc::clone(&camera);
         let server_url = server_url.to_owned();
-        let token = token.as_ref().to_owned();
+        let token = (*token).to_owned();
         let frames = frames.clone();
         let stopped = stopped.clone();
         publications.spawn(async move {
@@ -283,4 +288,19 @@ fn livekit_frame(
         }),
         buffer,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PublisherError, publishing_tokens};
+
+    #[test]
+    fn trims_room_token_whitespace_and_rejects_empty_tokens() -> Result<(), PublisherError> {
+        assert_eq!(
+            publishing_tokens(&["first-room", " second-room "])?,
+            ["first-room", "second-room"]
+        );
+        assert!(publishing_tokens(&["first-room", " "]).is_err());
+        Ok(())
+    }
 }

@@ -174,7 +174,7 @@ async fn publish_frames(
     let participant = room.local_participant();
     let mut diagnostics = None;
     let mut source: Option<NativeVideoSource> = None;
-    let maximum_frames_per_second = camera.publishing.capture.mode().frames_per_second;
+    let maximum_frames_per_second = camera.publishing.stream_frame_rate();
     let publish_interval = frame_interval(maximum_frames_per_second);
     let mut next_publish_at = Instant::now();
     loop {

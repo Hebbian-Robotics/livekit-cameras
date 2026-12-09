@@ -60,8 +60,10 @@ impl CaptureWorker {
             .arg(mode.width.to_string())
             .arg("--camera-height")
             .arg(mode.height.to_string())
-            .arg("--camera-fps")
+            .arg("--camera-capture-fps")
             .arg(mode.frames_per_second.to_string())
+            .arg("--stream-fps")
+            .arg(camera.publishing.stream_frame_rate().to_string())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -191,6 +193,8 @@ struct CaptureArguments {
     avfoundation_id: bool,
     #[command(flatten)]
     capture: CaptureOptions,
+    #[arg(long)]
+    stream_fps: std::num::NonZeroU32,
     /// The process id of the supervisor that spawned this process.
     supervisor: u32,
 }
@@ -222,7 +226,7 @@ pub fn run_capture_process() -> Result<(), PublisherError> {
             return Ok(());
         }
         let attempt_started = Instant::now();
-        match capture_to_pipe(&device, &mut output, supervisor, mode) {
+        match capture_to_pipe(&device, &mut output, supervisor, mode, arguments.stream_fps) {
             Ok(()) => return Ok(()),
             Err(PublisherError::Io(error)) => return Err(error.into()),
             Err(error) => eprintln!("Camera {}: {error}", arguments.name),
@@ -284,6 +288,7 @@ fn capture_to_pipe(
     output: &mut impl Write,
     supervisor: u32,
     mode: CaptureMode,
+    stream_fps: std::num::NonZeroU32,
 ) -> Result<(), PublisherError> {
     // Drain the native backend on its own thread. Some backends queue frames
     // without a bound; conversion or a slow pipe must not build up old images.
@@ -325,7 +330,7 @@ fn capture_to_pipe(
         }
     });
     let mut next_conversion_at = Instant::now();
-    let conversion_interval = frame_interval(mode.frames_per_second);
+    let conversion_interval = frame_interval(stream_fps.get());
     let mut conversion_storage = Vec::new();
     loop {
         // WHY: Keep draining the camera during the delay, then decode only its newest frame.

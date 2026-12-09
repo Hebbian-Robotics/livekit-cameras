@@ -124,6 +124,9 @@ mod tests {
 pub struct PublishingOptions {
     #[command(flatten)]
     pub capture: CaptureOptions,
+    /// Maximum conversion and publishing frame rate. Defaults to 15 fps.
+    #[arg(long = "camera-stream-fps", env = "LIVEKIT_CAMERA_STREAM_FPS")]
+    pub stream_frames_per_second: Option<std::num::NonZeroU32>,
     /// Requested video codec; the SDK falls back if unavailable.
     #[arg(
         long = "video-codec",
@@ -137,7 +140,16 @@ pub struct PublishingOptions {
     pub diagnostics: bool,
 }
 
-/// Overrides for the native capture mode and the maximum output frame rate.
+impl PublishingOptions {
+    /// The maximum frame rate for decoding and publishing the captured frames.
+    #[must_use]
+    pub fn stream_frame_rate(self) -> u32 {
+        self.stream_frames_per_second
+            .map_or(15, std::num::NonZeroU32::get)
+    }
+}
+
+/// Overrides for the native capture mode.
 #[derive(Clone, Copy, Debug, Default, clap::Args)]
 pub struct CaptureOptions {
     /// Preferred camera width in pixels.
@@ -146,8 +158,8 @@ pub struct CaptureOptions {
     /// Preferred camera height in pixels.
     #[arg(long = "camera-height", env = "LIVEKIT_CAMERA_HEIGHT")]
     pub height: Option<std::num::NonZeroU32>,
-    /// Preferred camera frame rate and maximum output frame rate.
-    #[arg(long = "camera-fps", env = "LIVEKIT_CAMERA_FPS")]
+    /// Preferred native camera frame rate. Defaults to 15 fps.
+    #[arg(long = "camera-capture-fps", env = "LIVEKIT_CAMERA_CAPTURE_FPS")]
     pub frames_per_second: Option<std::num::NonZeroU32>,
 }
 

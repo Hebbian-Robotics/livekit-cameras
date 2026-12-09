@@ -82,6 +82,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn capture_preference_and_stream_limit_apply_independently() -> Result<(), clap::Error> {
+        let common = [
+            "publisher",
+            "--url",
+            "wss://example.test",
+            "--token",
+            "room-token",
+            "--name",
+            "overview",
+            "--device",
+            "0",
+        ];
+        for (options, expected) in [
+            (vec![], (15, 15)),
+            (vec!["--camera-capture-fps", "30"], (30, 15)),
+            (vec!["--camera-stream-fps", "8"], (15, 8)),
+            (
+                vec!["--camera-capture-fps", "30", "--camera-stream-fps", "8"],
+                (30, 8),
+            ),
+        ] {
+            let publishing =
+                Arguments::try_parse_from(common.into_iter().chain(options))?.publishing;
+            assert_eq!(
+                (
+                    publishing.capture.mode().frames_per_second,
+                    publishing.stream_frame_rate(),
+                ),
+                expected,
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn accepts_one_or_multiple_room_tokens() -> Result<(), clap::Error> {
         for (tokens, expected) in [
             (vec!["--token", "first-room"], vec!["first-room"]),

@@ -7,14 +7,20 @@ use clap::Parser;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Parser)]
-#[command(about = "Publish a local camera to a LiveKit room")]
+#[command(about = "Publish a local camera to one or more LiveKit rooms")]
 struct Arguments {
     /// `LiveKit` server URL.
     #[arg(long, env = "LIVEKIT_URL")]
     url: String,
-    /// A token granting camera publication to the desired room.
-    #[arg(long, env = "LIVEKIT_TOKEN", hide_env_values = true)]
-    token: String,
+    /// Camera publishing token for each room on this server.
+    #[arg(
+        long = "token",
+        env = "LIVEKIT_TOKEN",
+        value_delimiter = ',',
+        hide_env_values = true,
+        required = true
+    )]
+    tokens: Vec<String>,
     /// Track name: 1–40 lowercase letters, digits or underscores.
     #[arg(long)]
     name: String,
@@ -44,8 +50,12 @@ pub async fn run_process_from(
     camera.publishing = arguments.publishing;
     cameras::initialize()?;
     let stopped = CancellationToken::new();
-    let publication =
-        publisher::publish_camera(camera, &arguments.url, &arguments.token, stopped.clone());
+    let publication = publisher::publish_camera_to_rooms(
+        camera,
+        &arguments.url,
+        &arguments.tokens,
+        stopped.clone(),
+    );
     tokio::pin!(publication);
     tokio::select! {
         result = &mut publication => result,
@@ -65,4 +75,37 @@ async fn wait_for_shutdown() {
         return;
     }
     let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_one_or_multiple_room_tokens() -> Result<(), clap::Error> {
+        for (tokens, expected) in [
+            (vec!["--token", "first-room"], vec!["first-room"]),
+            (
+                vec!["--token", "first-room", "--token", "second-room"],
+                vec!["first-room", "second-room"],
+            ),
+            (
+                vec!["--token", "first-room,second-room"],
+                vec!["first-room", "second-room"],
+            ),
+        ] {
+            let common = [
+                "publisher",
+                "--url",
+                "wss://example.test",
+                "--name",
+                "overview",
+                "--device",
+                "0",
+            ];
+            let arguments = Arguments::try_parse_from(common.into_iter().chain(tokens))?;
+            assert_eq!(arguments.tokens, expected);
+        }
+        Ok(())
+    }
 }

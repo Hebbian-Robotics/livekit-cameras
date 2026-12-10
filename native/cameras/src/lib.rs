@@ -3,6 +3,8 @@ mod backoff;
 pub mod capture_process;
 pub mod config;
 mod error;
+#[cfg(target_os = "linux")]
+mod mjpeg;
 pub use camera_capture_protocol::{CAPTURE_FPS, CAPTURE_HEIGHT, CAPTURE_WIDTH, CaptureMode};
 pub use error::CameraError;
 

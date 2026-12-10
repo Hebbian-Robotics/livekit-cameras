@@ -187,7 +187,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      LINUX_NATIVE_PACKAGES: clang-21 libclang-21-dev libglib2.0-dev${{ needs.changes.outputs.recorder-tests == 'true' && ' ffmpeg' || '' }}
+      LINUX_NATIVE_PACKAGES: clang-21 libclang-21-dev libglib2.0-dev${{ needs.changes.outputs.recorder-tests == 'true' && ' ffmpeg' || '' }}${{ (needs.changes.outputs.native-packages == '--workspace' || contains(needs.changes.outputs.native-packages, '-p cameras')) && ' libturbojpeg' || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

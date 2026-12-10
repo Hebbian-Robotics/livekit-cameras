@@ -59,14 +59,10 @@ struct EncoderProcess {
     process_id: u32,
     exited: Receiver<std::io::Result<ExitStatus>>,
     reaped: bool,
-    stdin: Option<ChildStdin>,
-    stdout: Option<ChildStdout>,
 }
 
 impl EncoderProcess {
     fn new(mut child: Child) -> Self {
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
         let process_id = child.id();
         let (sender, exited) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -76,9 +72,24 @@ impl EncoderProcess {
             process_id,
             exited,
             reaped: false,
-            stdin,
-            stdout,
         }
+    }
+
+    fn spawn_piped(
+        command: &mut Command,
+    ) -> Result<(Self, ChildStdin, ChildStdout), RecorderError> {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let process = Self::new(child);
+        let stdin =
+            stdin.ok_or_else(|| RecorderError::InvalidData("encoder stdin unavailable".into()))?;
+        let stdout = stdout
+            .ok_or_else(|| RecorderError::InvalidData("encoder stdout unavailable".into()))?;
+        Ok((process, stdin, stdout))
     }
 
     /// The exit status, or `None` when the process outlives `limit`.
@@ -220,20 +231,10 @@ impl TimestampedEncoder {
         command
             .args(["-bf", "0", "-g", "30", "-bsf:v", "dump_extra=freq=keyframe"])
             .args(["-f", "nut", "pipe:1"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
         #[cfg(unix)]
         command.process_group(0);
-        let mut process = EncoderProcess::new(command.spawn()?);
-        let pipe = process
-            .stdin
-            .take()
-            .ok_or_else(|| RecorderError::InvalidData("encoder stdin unavailable".into()))?;
-        let encoded = process
-            .stdout
-            .take()
-            .ok_or_else(|| RecorderError::InvalidData("encoder stdout unavailable".into()))?;
+        let (process, pipe, encoded) = EncoderProcess::spawn_piped(&mut command)?;
         let first_at_unix_us = first_at / 1000;
         let archive = archive.clone();
         let camera = camera.to_owned();

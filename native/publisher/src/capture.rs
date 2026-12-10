@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(15);
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+const CAPTURE_EXIT_GRACE_PERIOD: Duration = Duration::from_secs(1);
 
 pub struct CapturedI420Frame {
     pub captured_at_unix_ns: u128,
@@ -153,22 +154,35 @@ async fn supervise_capture(
 ) -> Result<(), PublisherError> {
     let capture_result = tokio::select! {
         biased;
-        result = read_frames(&mut output, &frame_sender, frame_timeout) => result,
-        () = stop.cancelled() => Ok(()),
+        result = read_frames(&mut output, &frame_sender, frame_timeout) => Some(result),
+        () = stop.cancelled() => None,
     };
-    let completed_status = child.try_wait()?;
+    let pipe_closed = match &capture_result {
+        Some(Ok(())) => true,
+        Some(Err(PublisherError::Io(error))) => error.kind() == std::io::ErrorKind::UnexpectedEof,
+        _ => false,
+    };
+    let completed_status = if pipe_closed {
+        // The pipe may close just before the OS makes the exit status available.
+        tokio::select! {
+            status = child.wait() => Some(status?),
+            () = tokio::time::sleep(CAPTURE_EXIT_GRACE_PERIOD) => child.try_wait()?,
+            () = stop.cancelled() => child.try_wait()?,
+        }
+    } else {
+        child.try_wait()?
+    };
     if completed_status.is_none() {
         child.kill().await?;
     }
     // Release the camera before notifying consumers that they can reopen it.
     frame_sender.send_replace(None);
-    capture_result?;
     if let Some(status) = completed_status
         && !status.success()
     {
         return Err(PublisherError::CaptureProcess(status));
     }
-    Ok(())
+    capture_result.unwrap_or(Ok(()))
 }
 
 async fn read_frames(
@@ -245,6 +259,37 @@ async fn read_frame(
 mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn capture_initialization_failure_reports_the_child_exit_status()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let initializing_marker = format!("\\0{CAPTURE_INITIALIZING:03o}");
+        let mut child = Command::new("sh")
+            .args([
+                "-c",
+                "printf '%b' \"$1\"; exec 1>&-; sleep 0.05; exit 23",
+                "capture",
+                &initializing_marker,
+            ])
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let output = child.stdout.take().ok_or("missing child stdout")?;
+        let (sender, _receiver) = watch::channel(None);
+        let result = supervise_capture(
+            &mut child,
+            output,
+            sender,
+            CancellationToken::new(),
+            FRAME_TIMEOUT,
+        )
+        .await;
+        assert!(
+            matches!(result, Err(PublisherError::CaptureProcess(status)) if status.code() == Some(23))
+        );
+        Ok(())
+    }
 
     #[tokio::test(start_paused = true)]
     async fn permission_wait_does_not_use_the_first_frame_deadline()

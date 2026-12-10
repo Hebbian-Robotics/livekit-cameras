@@ -13,7 +13,7 @@ categories = ["multimedia::video"]
 [dependencies]
 camera-media = { path = "../camera-media" }
 camera-recording = { path = "../camera-recording" }
-livekit = { version = "=0.11.0", features = ["rustls-tls-native-roots"] }
+livekit = { version = "=0.13.0", features = ["rustls-tls-native-roots"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "sync", "macros"] }
 tokio-stream = "0.1"

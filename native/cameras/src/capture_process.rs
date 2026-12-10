@@ -58,10 +58,18 @@ pub fn run(
                 decoder.convert(frame, storage)
             });
         }
-        Err(error) => eprintln!(
-            "Camera {}: TurboJPEG could not load ({error}). Using the Rust MJPEG decoder. To enable direct decoding, install libturbojpeg0 on Debian or libturbojpeg on Ubuntu.",
-            arguments.name
-        ),
+        Err(error) => {
+            let diagnostic = format!(
+                "Camera {}: TurboJPEG could not load ({error}). Install libturbojpeg0 on Debian or libturbojpeg on Ubuntu.",
+                arguments.name
+            );
+            if std::env::var_os("LIVEKIT_CAMERA_REQUIRE_TURBOJPEG")
+                .is_some_and(|value| value == "1")
+            {
+                return Err(CaptureProcessError::Configuration(diagnostic));
+            }
+            eprintln!("{diagnostic} Using the Rust MJPEG decoder.");
+        }
     }
     run_with_conversion(arguments, &mut RawCapturedFrame::into_video_reusing)
 }

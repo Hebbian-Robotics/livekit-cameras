@@ -30,6 +30,10 @@ visibility. The Rust decoder remains the fallback for an unavailable library,
 an unsupported frame layout, or a decode failure. JPEG snapshots continue to
 use the Rust decoder, which supplies standard MJPEG Huffman tables for frames
 that omit them.
+
+Managed Linux camera services can set `LIVEKIT_CAMERA_REQUIRE_TURBOJPEG=1` to
+fail worker startup if the runtime cannot load. Unsupported frames and decode
+failures still use the Rust decoder.
 Linux builds need libclang for the V4L2 bindings (Ubuntu: `libclang-dev`), and GLib development headers for the publisher. macOS requires camera access for the terminal
 running the binary; initialization requests permission before enumeration.
 

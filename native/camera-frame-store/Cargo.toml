@@ -1,0 +1,12 @@
+[package]
+name = "camera-frame-store"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+publish = false
+description = "Latest JPEG snapshots indexed by camera track"
+repository = "https://github.com/Hebbian-Robotics/livekit-cameras"
+
+[lints]
+workspace = true

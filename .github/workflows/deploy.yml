@@ -26,6 +26,7 @@ jobs:
       native: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.native == 'true' }}
       native-packages: ${{ steps.scope.outputs.packages }}
       recorder-tests: ${{ steps.scope.outputs.recorder-tests }}
+      webrtc-build: ${{ steps.scope.outputs.webrtc-build }}
       media-encoder-tests-in-scope: ${{ steps.scope.outputs.media-encoder-tests-in-scope }}
       # Every main push needs a replacement artifact before older deployments can be skipped.
       browser: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || steps.filter.outputs.browser == 'true' }}
@@ -42,6 +43,7 @@ jobs:
           filters: |
             native:
               - 'native/**'
+              - 'scripts/prepare-webrtc.sh'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'clippy.toml'
@@ -53,11 +55,18 @@ jobs:
               - 'native/camera-media/**'
               - '!**/*.md'
             capture:
+              - 'native/camera-capture-protocol/**'
               - 'native/cameras/**'
               - 'native/publisher/**'
               - '!**/*.md'
+            recording:
+              - 'native/camera-recording/**'
+              - '!**/*.md'
             recorder:
               - 'native/recorder/**'
+              - '!**/*.md'
+            frame-store:
+              - 'native/camera-frame-store/**'
               - '!**/*.md'
             frames:
               - 'native/frames/**'
@@ -66,6 +75,7 @@ jobs:
               - 'native/invite/**'
               - '!**/*.md'
             native-shared:
+              - 'scripts/prepare-webrtc.sh'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'clippy.toml'
@@ -76,6 +86,7 @@ jobs:
             browser:
               - '**'
               - '!native/**'
+              - '!scripts/prepare-webrtc.sh'
               - '!Cargo.toml'
               - '!Cargo.lock'
               - '!clippy.toml'
@@ -88,16 +99,17 @@ jobs:
               - '**/*.md'
               - 'LICENSE*'
               - 'NOTICE*'
-      # Capture-only pull requests cannot affect crates that no longer depend on
-      # capture, so they check only cameras and the publisher. Media types are
-      # shared, so media changes check every dependent. Shared Cargo configuration
+      # Capture changes check the protocol, cameras and the publisher. Media
+      # changes check every dependent. Shared Cargo configuration
       # and non-pull-request events keep the full workspace scope.
       - name: Select native package scope
         id: scope
         env:
           MEDIA: ${{ steps.filter.outputs.media }}
           CAPTURE: ${{ steps.filter.outputs.capture }}
+          RECORDING: ${{ steps.filter.outputs.recording }}
           RECORDER: ${{ steps.filter.outputs.recorder }}
+          FRAME_STORE: ${{ steps.filter.outputs['frame-store'] }}
           FRAMES: ${{ steps.filter.outputs.frames }}
           INVITE: ${{ steps.filter.outputs.invite }}
           SHARED: ${{ steps.filter.outputs['native-shared'] }}
@@ -105,9 +117,11 @@ jobs:
           scope="--workspace"
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" && "$SHARED" != "true" ]]; then
             package_names=()
-            [[ "$MEDIA" == "true" ]] && package_names+=(camera-media cameras livekit-camera-publisher livekit-camera-recorder livekit-camera-frames)
-            [[ "$CAPTURE" == "true" ]] && package_names+=(cameras livekit-camera-publisher)
+            [[ "$MEDIA" == "true" ]] && package_names+=(camera-media cameras livekit-camera-publisher camera-recording livekit-camera-recorder livekit-camera-frames)
+            [[ "$CAPTURE" == "true" ]] && package_names+=(camera-capture-protocol cameras livekit-camera-publisher)
+            [[ "$RECORDING" == "true" ]] && package_names+=(camera-recording livekit-camera-recorder)
             [[ "$RECORDER" == "true" ]] && package_names+=(livekit-camera-recorder)
+            [[ "$FRAME_STORE" == "true" ]] && package_names+=(camera-frame-store livekit-camera-frames)
             [[ "$FRAMES" == "true" ]] && package_names+=(livekit-camera-frames)
             [[ "$INVITE" == "true" ]] && package_names+=(livekit-camera-invite)
             if (( ${#package_names[@]} > 0 )); then
@@ -120,7 +134,10 @@ jobs:
           fi
           {
             echo "packages=$scope"
-            if [[ "$scope" == "--workspace" || " $scope " == *" -p livekit-camera-recorder "* ]]; then
+            if [[ "$scope" == "--workspace" || "$scope" =~ -p\ livekit-camera-(publisher|recorder|frames)(\ |$) ]]; then
+              echo "webrtc-build=true"
+            fi
+            if [[ "$scope" == "--workspace" || " $scope " == *" -p camera-recording "* ]]; then
               echo "recorder-tests=true"
             fi
             # Selecting cameras enables both encoder features on camera-media.
@@ -153,6 +170,7 @@ jobs:
           cargo deny --manifest-path native/cameras/Cargo.toml --config native/cameras/deny.toml --all-features --exclude-dev --locked check bans
           cargo deny --manifest-path native/camera-media/Cargo.toml --config native/camera-media/deny.toml --all-features --exclude-dev --locked check bans
           cargo deny --manifest-path native/frames/Cargo.toml --config native/frames/deny.toml --all-features --exclude-dev --locked check bans
+          cargo deny --manifest-path native/camera-recording/Cargo.toml --config native/camera-recording/deny.toml --all-features --exclude-dev --locked check bans
           cargo deny --manifest-path native/recorder/Cargo.toml --config native/recorder/deny.toml --all-features --exclude-dev --locked check bans
           cargo deny --manifest-path native/invite/Cargo.toml --config native/invite/deny.toml --all-features --exclude-dev --locked check bans
       # Workspace builds unify the media encoder features, so the minimal
@@ -251,6 +269,29 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: echo 'RUSTFLAGS=-C target-feature=+crt-static' >> "$GITHUB_ENV"
+      - name: Restore the prebuilt WebRTC library
+        if: runner.os == 'Linux' && needs.changes.outputs.webrtc-build == 'true'
+        id: webrtc-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/livekit-webrtc/webrtc-*/
+          key: webrtc-${{ runner.arch }}-${{ hashFiles('scripts/prepare-webrtc.sh') }}
+      - name: Prepare the prebuilt WebRTC library
+        if: runner.os == 'Linux' && needs.changes.outputs.webrtc-build == 'true'
+        id: webrtc
+        shell: bash
+        run: |
+          artifact_directory=$(bash scripts/prepare-webrtc.sh "$RUNNER_TEMP/livekit-webrtc")
+          if [[ -n "$artifact_directory" ]]; then
+            printf 'LK_CUSTOM_WEBRTC=%s\n' "$artifact_directory" >> "$GITHUB_ENV"
+            echo 'prepared=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save the prebuilt WebRTC library
+        if: github.ref == 'refs/heads/main' && steps.webrtc.outputs.prepared == 'true' && steps.webrtc-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/livekit-webrtc/webrtc-*/
+          key: ${{ steps.webrtc-cache.outputs.cache-primary-key }}
       - name: Restore Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

@@ -1,11 +1,12 @@
-use livekit_camera_publisher::{capture, cli};
+use livekit_camera_publisher::cli;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(feature = "embedded-capture")]
     if std::env::args_os()
         .nth(1)
         .is_some_and(|argument| argument == "__capture")
     {
-        capture::run_capture_process()?;
+        livekit_camera_publisher::capture::run_capture_process()?;
         return Ok(());
     }
     tokio::runtime::Builder::new_multi_thread()

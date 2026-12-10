@@ -1,5 +1,6 @@
 #[derive(Debug, thiserror::Error)]
 pub enum PublisherError {
+    #[cfg(feature = "embedded-capture")]
     #[error(transparent)]
     Camera(#[from] cameras::CameraError),
     #[error(transparent)]

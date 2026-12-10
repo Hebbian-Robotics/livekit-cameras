@@ -1,50 +1,12 @@
 //! Timestamp-preserving camera video encoding.
 
-mod nut;
 mod room;
 pub use room::record_room;
 mod video;
-pub use video::{CameraWriter, hardware_encoder_available};
+pub use camera_recording::{VideoEvent, hardware_encoder_available};
+pub use video::CameraWriter;
 
 use std::time::{SystemTime, UNIX_EPOCH};
-
-pub enum VideoEvent<'a> {
-    CameraError {
-        camera: &'a str,
-        detail: &'a str,
-        timestamp: u64,
-    },
-    SegmentStarted {
-        camera: &'a str,
-        segment: &'a str,
-        timestamp: u64,
-        width: u32,
-        height: u32,
-    },
-    SegmentEnded {
-        camera: &'a str,
-        segment: &'a str,
-        timestamp: u64,
-    },
-    Statistics {
-        camera: &'a str,
-        received: u64,
-        encoded: u64,
-        timestamp: u64,
-    },
-    /// Where a camera's frame times came from. Frames stamped on arrival instead of
-    /// by the publisher bunch together after any delivery stall, so playback shows
-    /// bursts and freezes.
-    TimestampSources {
-        camera: &'a str,
-        publisher_stamped: u64,
-        arrival_stamped: u64,
-        /// Largest arrival time minus publisher time, which includes any clock offset
-        /// between the machines.
-        maximum_latency_nanoseconds: i64,
-        timestamp: u64,
-    },
-}
 
 pub trait VideoOutput: Send + Sync {
     /// Choose a stable output name for a participant and track.

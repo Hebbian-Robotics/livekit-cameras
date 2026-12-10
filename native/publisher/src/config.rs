@@ -1,36 +1,12 @@
 use crate::error::PublisherError;
+pub(crate) use camera_capture_protocol::frame_interval;
+pub use camera_capture_protocol::{CameraDevice, CaptureOptions, ReopenPolicy};
 
 /// A named native camera and the operating-system identifier used to open it.
 pub struct CameraConfiguration {
     name: String,
     device: CameraDevice,
     pub publishing: PublishingOptions,
-}
-
-/// The camera identity passed to the native capture process.
-#[derive(Clone)]
-pub enum CameraDevice {
-    Selector(String),
-    AvFoundationId(u64),
-}
-
-impl CameraDevice {
-    pub(crate) fn reopen_policy(&self) -> ReopenPolicy {
-        match self {
-            Self::Selector(device) => ReopenPolicy::for_device(device),
-            // WHY: The outer supervisor can resolve the USB identity again after replugging.
-            Self::AvFoundationId(_) => ReopenPolicy::Stop,
-        }
-    }
-}
-
-impl std::fmt::Display for CameraDevice {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Selector(device) => formatter.write_str(device),
-            Self::AvFoundationId(id) => write!(formatter, "{id:#018x}"),
-        }
-    }
 }
 
 impl CameraConfiguration {
@@ -68,23 +44,6 @@ impl CameraConfiguration {
     #[must_use]
     pub fn device(&self) -> &CameraDevice {
         &self.device
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReopenPolicy {
-    Stop,
-    Retry,
-}
-
-impl ReopenPolicy {
-    #[must_use]
-    pub fn for_device(device: &str) -> Self {
-        if !device.is_empty() && device.bytes().all(|character| character.is_ascii_digit()) {
-            Self::Stop
-        } else {
-            Self::Retry
-        }
     }
 }
 
@@ -173,41 +132,6 @@ impl PublishingOptions {
         self.stream_frames_per_second
             .map_or(15, std::num::NonZeroU32::get)
     }
-}
-
-/// Overrides for the native capture mode.
-#[derive(Clone, Copy, Debug, Default, clap::Args)]
-pub struct CaptureOptions {
-    /// Preferred camera width in pixels.
-    #[arg(long = "camera-width", env = "LIVEKIT_CAMERA_WIDTH")]
-    pub width: Option<std::num::NonZeroU32>,
-    /// Preferred camera height in pixels.
-    #[arg(long = "camera-height", env = "LIVEKIT_CAMERA_HEIGHT")]
-    pub height: Option<std::num::NonZeroU32>,
-    /// Preferred native camera frame rate. Defaults to 15 fps.
-    #[arg(long = "camera-capture-fps", env = "LIVEKIT_CAMERA_CAPTURE_FPS")]
-    pub frames_per_second: Option<std::num::NonZeroU32>,
-}
-
-impl CaptureOptions {
-    #[must_use]
-    pub fn mode(self) -> cameras::CaptureMode {
-        cameras::CaptureMode {
-            width: self
-                .width
-                .map_or(cameras::CAPTURE_WIDTH, std::num::NonZeroU32::get),
-            height: self
-                .height
-                .map_or(cameras::CAPTURE_HEIGHT, std::num::NonZeroU32::get),
-            frames_per_second: self
-                .frames_per_second
-                .map_or(cameras::CAPTURE_FPS, std::num::NonZeroU32::get),
-        }
-    }
-}
-
-pub(crate) fn frame_interval(frames_per_second: u32) -> std::time::Duration {
-    std::time::Duration::from_nanos(1_000_000_000_u64.div_ceil(u64::from(frames_per_second)))
 }
 
 #[derive(Clone, Copy, Debug, Default, clap::ValueEnum)]

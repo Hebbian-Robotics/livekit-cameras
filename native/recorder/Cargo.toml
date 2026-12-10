@@ -12,15 +12,12 @@ categories = ["multimedia::video"]
 
 [dependencies]
 camera-media = { path = "../camera-media" }
-chrono = "0.4"
+camera-recording = { path = "../camera-recording" }
 livekit = { version = "=0.11.0", features = ["rustls-tls-native-roots"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "sync", "macros"] }
 tokio-stream = "0.1"
 tokio-util = { version = "0.7", features = ["rt"] }
-
-[target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["signal", "process"] }
 
 [lints]
 workspace = true

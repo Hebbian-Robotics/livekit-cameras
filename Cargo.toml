@@ -3,8 +3,11 @@ resolver = "3"
 members = [
     "native/cameras",
     "native/camera-media",
+    "native/camera-capture-protocol",
+    "native/camera-frame-store",
     "native/publisher",
     "native/recorder",
+    "native/camera-recording",
     "native/frames",
     "native/invite",
 ]

@@ -1,0 +1,5 @@
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+# Standalone encoder builds must stay independent of camera capture and room transport.
+deny = ["cameras", "nokhwa", "livekit", "livekit-api", "livekit-signaling", "libwebrtc", "webrtc-sys", "livekit-camera-recorder"]

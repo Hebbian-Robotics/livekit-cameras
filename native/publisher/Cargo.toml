@@ -10,9 +10,15 @@ repository = "https://github.com/Hebbian-Robotics/livekit-cameras"
 keywords = ["livekit", "webrtc", "camera", "streaming", "robotics"]
 categories = ["multimedia::video"]
 
+[features]
+default = ["embedded-capture", "usb-discovery"]
+embedded-capture = ["dep:cameras"]
+usb-discovery = ["dep:nusb", "dep:v4l"]
+
 [dependencies]
+camera-capture-protocol = { path = "../camera-capture-protocol" }
 camera-media = { path = "../camera-media" }
-cameras = { path = "../cameras" }
+cameras = { path = "../cameras", optional = true }
 clap = { version = "4.6.7", features = ["derive", "env"] }
 livekit = { version = "=0.11.0", features = ["rustls-tls-native-roots"] }
 thiserror = "2"
@@ -22,8 +28,11 @@ tokio-util = { version = "0.7", features = ["rt"] }
 [lints]
 workspace = true
 
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
-v4l = "0.14"
+v4l = { version = "0.14", optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-nusb = "0.2.9"
+nusb = { version = "0.2.9", optional = true }

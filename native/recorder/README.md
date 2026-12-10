@@ -9,7 +9,10 @@ Call `record_room` with a LiveKit URL, a pre-issued subscribe token, an
 `Arc<dyn VideoOutput>`, an encoder selection and a cancellation token. Cancel to
 stop receiving frames and finalize each encoder before the function returns.
 The caller owns authentication, reconnection and its output format. `CameraWriter`
-can also encode I420 frames directly.
+can also encode I420 frames directly. For direct encoding without the LiveKit
+SDK, use `camera-recording`. Its `CameraWriter` takes an I420 frame, a
+`VideoRotation` and a Unix nanosecond timestamp. Run the encoder tests with
+`cargo test -p camera-recording` and FFmpeg on PATH.
 
 The default output names use LiveKit track SIDs, so several video tracks from one
 participant remain distinct. Override `VideoOutput::camera_name` to select a

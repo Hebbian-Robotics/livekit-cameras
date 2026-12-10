@@ -1,0 +1,15 @@
+[package]
+name = "camera-capture-protocol"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+publish = false
+description = "Shared configuration and pipe protocol for native camera subprocesses"
+repository = "https://github.com/Hebbian-Robotics/livekit-cameras"
+
+[dependencies]
+clap = { version = "4.6.7", features = ["derive", "env"] }
+
+[lints]
+workspace = true

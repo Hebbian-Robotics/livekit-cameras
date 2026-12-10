@@ -1,6 +1,9 @@
 //! Native camera capture, JPEG and planar I420 without a publishing transport.
+mod backoff;
+pub mod capture_process;
 pub mod config;
 mod error;
+pub use camera_capture_protocol::{CAPTURE_FPS, CAPTURE_HEIGHT, CAPTURE_WIDTH, CaptureMode};
 pub use error::CameraError;
 
 use camera_media::{I420Frame, rgb_to_i420_reusing, rgb_to_jpeg};
@@ -13,10 +16,6 @@ use nokhwa::{
     },
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-pub const CAPTURE_WIDTH: u32 = 1280;
-pub const CAPTURE_HEIGHT: u32 = 720;
-pub const CAPTURE_FPS: u32 = 15;
 
 /// Initialize camera permissions before enumeration or opening a device.
 ///
@@ -122,24 +121,6 @@ pub struct RawCapturedFrame {
     buffer: nokhwa::Buffer,
     captured_at_unix_ns: u128,
     capture_wait: Duration,
-}
-
-/// Preferred native dimensions and frame rate for a camera stream.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CaptureMode {
-    pub width: u32,
-    pub height: u32,
-    pub frames_per_second: u32,
-}
-
-impl Default for CaptureMode {
-    fn default() -> Self {
-        Self {
-            width: CAPTURE_WIDTH,
-            height: CAPTURE_HEIGHT,
-            frames_per_second: CAPTURE_FPS,
-        }
-    }
 }
 
 pub struct CameraCapture {

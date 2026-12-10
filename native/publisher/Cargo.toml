@@ -28,6 +28,9 @@ tokio-util = { version = "0.7", features = ["rt"] }
 [lints]
 workspace = true
 
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 v4l = { version = "0.14", optional = true }
 

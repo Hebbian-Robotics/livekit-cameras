@@ -2,6 +2,7 @@ use crate::{
     config::{CameraConfiguration, CameraDevice},
     error::PublisherError,
 };
+use camera_capture_protocol::{CAPTURE_INITIALIZING, CAPTURE_READY};
 use camera_media::I420Frame;
 use std::{process::Stdio, sync::Arc, time::Duration};
 use tokio::{
@@ -175,7 +176,15 @@ async fn read_frames(
     frame_sender: &watch::Sender<Option<Arc<CapturedI420Frame>>>,
     frame_timeout: Duration,
 ) -> Result<(), PublisherError> {
-    // Native initialization can include a first-use permission prompt.
+    tokio::time::timeout(
+        FIRST_FRAME_TIMEOUT,
+        read_capture_marker(&mut output, CAPTURE_INITIALIZING),
+    )
+    .await
+    .map_err(|_| PublisherError::CaptureTimeout(FIRST_FRAME_TIMEOUT))??;
+    // A first-use permission prompt can remain open until the user answers.
+    // supervise_capture still handles cancellation while waiting.
+    read_capture_marker(&mut output, CAPTURE_READY).await?;
     let mut deadline = FIRST_FRAME_TIMEOUT;
     loop {
         let frame = tokio::time::timeout(deadline, read_frame(&mut output))
@@ -189,6 +198,21 @@ async fn read_frames(
             return Ok(());
         }
     }
+}
+
+async fn read_capture_marker(
+    output: &mut (impl AsyncRead + Unpin),
+    expected: u8,
+) -> Result<(), PublisherError> {
+    let marker = output.read_u8().await?;
+    if marker != expected {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("invalid capture handshake marker {marker:#04x}"),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 async fn read_frame(
@@ -220,6 +244,37 @@ async fn read_frame(
 )]
 mod tests {
     use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test(start_paused = true)]
+    async fn permission_wait_does_not_use_the_first_frame_deadline()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (mut writer, reader) = tokio::io::duplex(64);
+        let (sender, receiver) = watch::channel(None);
+        let mut frame_bytes = vec![CAPTURE_READY];
+        frame_bytes.extend(1_u32.to_le_bytes()); // Width
+        frame_bytes.extend(1_u32.to_le_bytes()); // Height
+        frame_bytes.extend(5_u128.to_le_bytes()); // Capture timestamp
+        frame_bytes.extend([16, 128, 128]); // I420 planes
+        let send = async {
+            writer.write_all(&[CAPTURE_INITIALIZING]).await?;
+            tokio::time::sleep(FIRST_FRAME_TIMEOUT * 2).await;
+            writer.write_all(&frame_bytes).await?;
+            writer.shutdown().await
+        };
+        let (result, write_result) =
+            tokio::join!(read_frames(reader, &sender, FRAME_TIMEOUT), send);
+        result?;
+        write_result?;
+        assert_eq!(
+            receiver
+                .borrow()
+                .as_ref()
+                .map(|frame| frame.captured_at_unix_ns),
+            Some(5)
+        );
+        Ok(())
+    }
 
     #[cfg(unix)]
     #[tokio::test]
@@ -227,8 +282,6 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         // One 1x1 I420 frame followed by the header of a second frame. The child
         // keeps stdout open, like a camera blocked reading from its device.
-        use tokio::io::AsyncWriteExt;
-
         let mut child = Command::new("sh")
             .args(["-c", "cat; exec sleep 30"])
             .stdin(Stdio::piped())
@@ -236,7 +289,7 @@ mod tests {
             .kill_on_drop(true)
             .spawn()?;
         let mut input = child.stdin.take().ok_or("missing child stdin")?;
-        let mut frames_with_partial_header = Vec::new();
+        let mut frames_with_partial_header = vec![CAPTURE_INITIALIZING, CAPTURE_READY];
         frames_with_partial_header.extend(1_u32.to_le_bytes()); // Width
         frames_with_partial_header.extend(1_u32.to_le_bytes()); // Height
         frames_with_partial_header.extend(1_u128.to_le_bytes()); // Capture timestamp

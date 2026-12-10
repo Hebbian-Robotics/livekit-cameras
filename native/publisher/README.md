@@ -25,11 +25,13 @@ from the same revision. The helper needs the native camera build prerequisites.
 Library callers who also need `usb_camera::resolve` can enable `usb-discovery`
 separately. The publisher CLI accepts device selectors in either build.
 
-Capture supplies the newest frame. The worker stops and reaps the capture process
-if the first complete frame takes more than 15 seconds or a subsequent frame
-takes more than 5 seconds. A caller can then resolve the current device and
-start another worker. Numeric indices stop after a capture failure because the
-index may point to a different camera after a reconnect.
+Capture supplies the newest frame. The worker allows 15 seconds for the capture
+process to start and waits for native permission initialization to finish.
+After that, it allows 15 seconds for the first complete frame and 5 seconds
+for each subsequent frame before reaping the process. A caller can then resolve
+the current device and start another worker. Numeric indices stop after a
+capture failure because the index may point to a different camera after a
+reconnect.
 
 Use `publish_camera_frames` to publish from an existing capture worker if the
 application manages room reconnects and needs to keep capturing between

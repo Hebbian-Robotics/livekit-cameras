@@ -4,6 +4,11 @@ pub const CAPTURE_WIDTH: u32 = 1280;
 pub const CAPTURE_HEIGHT: u32 = 720;
 pub const CAPTURE_FPS: u32 = 15;
 
+/// Pipe marker written immediately before native permission initialization.
+pub const CAPTURE_INITIALIZING: u8 = 0xCA;
+/// Pipe marker written after permission is granted and before any frame data.
+pub const CAPTURE_READY: u8 = 0xFE;
+
 /// Preferred native dimensions and frame rate for a camera stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaptureMode {

@@ -2,7 +2,8 @@
 
 use crate::{CameraCapture, CameraError, RawCapturedFrame, backoff::Backoff};
 use camera_capture_protocol::{
-    CameraDevice, CaptureMode, CaptureOptions, ReopenPolicy, frame_interval,
+    CAPTURE_INITIALIZING, CAPTURE_READY, CameraDevice, CaptureMode, CaptureOptions, ReopenPolicy,
+    frame_interval,
 };
 use clap::Parser;
 use std::{
@@ -60,11 +61,15 @@ pub fn run(
         CameraDevice::Selector(arguments.device)
     };
     eprintln!("Camera {}: capture worker started", arguments.name);
+    let mut output = std::io::stdout().lock();
+    output.write_all(&[CAPTURE_INITIALIZING])?;
+    output.flush()?;
     crate::initialize()?;
+    output.write_all(&[CAPTURE_READY])?;
+    output.flush()?;
     let mode = arguments.capture.mode();
     let reopen_policy = device.reopen_policy();
     let mut backoff = Backoff::new(REOPEN_DELAY_CAP);
-    let mut output = std::io::stdout().lock();
     loop {
         if supervisor_exited(supervisor) {
             return Ok(());

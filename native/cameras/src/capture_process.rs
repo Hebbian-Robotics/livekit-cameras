@@ -1,6 +1,6 @@
 //! Reads native frames and streams the latest I420 image to the supervisor.
 
-use crate::{CameraCapture, CameraError, RawCapturedFrame, backoff::Backoff};
+use crate::{CameraCapture, CameraError, CapturedFrame, RawCapturedFrame, backoff::Backoff};
 use camera_capture_protocol::{
     CAPTURE_INITIALIZING, CAPTURE_READY, CameraDevice, CaptureMode, CaptureOptions, ReopenPolicy,
     frame_interval,
@@ -48,6 +48,29 @@ struct CaptureArguments {
 pub fn run(
     arguments: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Result<(), CaptureProcessError> {
+    run_with_conversion(arguments, &mut RawCapturedFrame::into_video_reusing)
+}
+
+/// Run the standalone capture helper, with direct MJPEG decoding available on Linux.
+///
+/// # Errors
+/// Returns an error if initialization, capture or writing to the pipe fails.
+pub fn run_standalone(
+    arguments: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Result<(), CaptureProcessError> {
+    #[cfg(target_os = "linux")]
+    if let Some(mut decoder) = crate::mjpeg::Decoder::open() {
+        return run_with_conversion(arguments, &mut |frame, storage| {
+            decoder.convert(frame, storage)
+        });
+    }
+    run(arguments)
+}
+
+fn run_with_conversion(
+    arguments: impl IntoIterator<Item = std::ffi::OsString>,
+    convert: &mut dyn FnMut(RawCapturedFrame, Vec<u8>) -> Result<CapturedFrame, CameraError>,
+) -> Result<(), CaptureProcessError> {
     let arguments = CaptureArguments::parse_from(arguments);
     let supervisor = arguments.supervisor;
     camera_media::validate_camera_name(&arguments.name)?;
@@ -75,7 +98,14 @@ pub fn run(
             return Ok(());
         }
         let attempt_started = Instant::now();
-        match capture_to_pipe(&device, &mut output, supervisor, mode, arguments.stream_fps) {
+        match capture_to_pipe(
+            &device,
+            &mut output,
+            supervisor,
+            mode,
+            arguments.stream_fps,
+            convert,
+        ) {
             Ok(()) => return Ok(()),
             Err(CaptureProcessError::Io(error)) => return Err(error.into()),
             Err(error) => eprintln!("Camera {}: {error}", arguments.name),
@@ -138,6 +168,7 @@ fn capture_to_pipe(
     supervisor: u32,
     mode: CaptureMode,
     stream_fps: std::num::NonZeroU32,
+    convert: &mut dyn FnMut(RawCapturedFrame, Vec<u8>) -> Result<CapturedFrame, CameraError>,
 ) -> Result<(), CaptureProcessError> {
     // Drain the native backend on its own thread. Some backends queue frames
     // without a bound; conversion or a slow pipe must not build up old images.
@@ -212,7 +243,7 @@ fn capture_to_pipe(
         };
         drop(pending_state);
         next_conversion_at = Instant::now() + conversion_interval;
-        let frame = raw_frame.into_video_reusing(conversion_storage)?;
+        let frame = convert(raw_frame, conversion_storage)?;
         // Private capture protocol: packed dimensions, Unix ns, then I420.
         output.write_all(&frame.i420.width().to_le_bytes())?;
         output.write_all(&frame.i420.height().to_le_bytes())?;

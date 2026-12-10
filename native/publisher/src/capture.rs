@@ -264,17 +264,15 @@ mod tests {
     #[tokio::test]
     async fn capture_initialization_failure_reports_the_child_exit_status()
     -> Result<(), Box<dyn std::error::Error>> {
-        let initializing_marker = format!("\\0{CAPTURE_INITIALIZING:03o}");
         let mut child = Command::new("sh")
-            .args([
-                "-c",
-                "printf '%b' \"$1\"; exec 1>&-; sleep 0.05; exit 23",
-                "capture",
-                &initializing_marker,
-            ])
+            .args(["-c", "cat; exec 1>&-; sleep 0.05; exit 23"])
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)
             .spawn()?;
+        let mut input = child.stdin.take().ok_or("missing child stdin")?;
+        input.write_all(&[CAPTURE_INITIALIZING]).await?;
+        drop(input);
         let output = child.stdout.take().ok_or("missing child stdout")?;
         let (sender, _receiver) = watch::channel(None);
         let result = supervise_capture(

@@ -44,6 +44,7 @@ cargo machete --with-metadata --skip-target-dir
 cargo deny --manifest-path native/cameras/Cargo.toml --config native/cameras/deny.toml --all-features --exclude-dev --locked check bans
 cargo deny --manifest-path native/camera-media/Cargo.toml --config native/camera-media/deny.toml --all-features --exclude-dev --locked check bans
 cargo deny --manifest-path native/frames/Cargo.toml --config native/frames/deny.toml --all-features --exclude-dev --locked check bans
+cargo deny --manifest-path native/camera-recording/Cargo.toml --config native/camera-recording/deny.toml --all-features --exclude-dev --locked check bans
 cargo deny --manifest-path native/recorder/Cargo.toml --config native/recorder/deny.toml --all-features --exclude-dev --locked check bans
 cargo deny --manifest-path native/invite/Cargo.toml --config native/invite/deny.toml --all-features --exclude-dev --locked check bans
 cargo fmt
@@ -57,6 +58,23 @@ CI builds and runs non-hardware tests on Linux, macOS and Windows. Report which
 real devices and rooms you tested; CI does not validate hardware encoders or
 physical cameras.
 
+On Linux, keep the pinned WebRTC archive outside Cargo's target directory to
+reuse it across clean builds and build profiles. The helper uses curl and unzip,
+verifies the upstream SHA-256 digest, and prints the extracted library path.
+Linux CI caches this directory separately from the Rust build cache.
+
+```sh
+artifact_directory=$(bash scripts/prepare-webrtc.sh)
+if [ -n "$artifact_directory" ]; then
+  export LK_CUSTOM_WEBRTC="$artifact_directory"
+fi
+CXX=clang++-21 cargo test --locked --workspace
+```
+
+If the locked SDK version or host is outside the helper's supported set, Cargo
+uses the SDK's regular download path. For an SDK upgrade, verify the release tag
+in the new `webrtc-sys-build` source and update the helper's version and digests.
+
 Run `cargo upgrade --dry-run --incompatible --pinned` to review newer releases.
 Review the resolved signaling version when updating the LiveKit SDK, and verify
 capture backend changes on the OS matrix. Keep linker and sccache choices machine-local
@@ -66,13 +84,15 @@ so contributors and portable builds can use their platform defaults.
 
 Native source, Cargo configuration, lockfiles and workflow changes run the Rust
 matrix on all three operating systems. Pull requests scope the native checks to
-what changed: capture changes in `native/cameras` or `native/publisher` check
-only cameras and the publisher, since their media consumers no longer depend on
-capture; `native/camera-media` changes check every dependent crate; recorder,
-frames and invite changes check their own crate. Shared Cargo configuration and
-workflow changes check the full workspace. Main-branch pushes and manual runs
-always run the full native matrix. Browser inputs run lint, tests and a
-build that includes typechecking. Documentation-only pull requests run link checks
+what changed. Capture changes check the capture protocol, cameras and the
+publisher. Changes in `native/camera-media` check every dependent crate. Changes
+in `native/camera-recording` check both the encoder and its LiveKit recorder
+adapter. Changes in `native/camera-frame-store` check both the store and the
+LiveKit frames adapter. Recorder adapter, frames and invite changes check their
+own crate.
+Shared Cargo configuration and workflow changes check the full workspace.
+Main-branch pushes and manual runs always run the full native matrix. Browser
+inputs run lint, tests and a build that includes typechecking. Documentation-only pull requests run link checks
 and Biome without compiling Rust or building the browser app. Every main-branch
 push runs browser validation and prepares a Pages deployment, including pushes
 that only change documentation or native code. This ensures a newer push replaces
@@ -86,8 +106,8 @@ before restoring the cache, including Windows' static runtime flag. A separate
 Linux job checks formatting and dependency rules with prebuilt tools. The browser
 job caches pnpm's store. Ubuntu caches the package archives in its current APT
 install plan and reuses matching archives when the plan changes. The native matrix
-installs FFmpeg when the test scope includes the recorder. When the test scope
-includes both cameras and camera-media, Cargo enables both media encoder features
+installs FFmpeg when the test scope includes `camera-recording`. When the test
+scope includes both cameras and camera-media, Cargo enables both media encoder features
 and runs those tests in the same invocation. Other scopes run the encoder suite
 separately. Main-branch jobs save the native caches, and pull requests can restore them.
 A cold run still compiles dependencies, and cached runs still execute tests and

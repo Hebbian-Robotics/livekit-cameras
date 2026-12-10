@@ -48,7 +48,6 @@ pub async fn run_process_from(
     let arguments = Arguments::parse_from(arguments);
     let mut camera = CameraConfiguration::new(arguments.name, arguments.device)?;
     camera.publishing = arguments.publishing;
-    cameras::initialize()?;
     let stopped = CancellationToken::new();
     let publication = publisher::publish_camera_to_rooms(
         camera,

@@ -12,10 +12,10 @@ fn a_capture_process_exits_after_its_supervisor_dies() -> Result<(), Box<dyn std
     let mut supervisor = Command::new("sh")
         .args([
             "-c",
-            r#""$1" __capture orphan /nonexistent/camera $$ --stream-fps 15 >/dev/null </dev/null &
+            r#""$1" orphan /nonexistent/camera $$ --stream-fps 15 >/dev/null </dev/null &
                read -r release || :"#,
             "capture-supervisor",
-            env!("CARGO_BIN_EXE_livekit-camera-publisher"),
+            env!("CARGO_BIN_EXE_livekit-camera-capture"),
         ])
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())

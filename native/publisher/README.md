@@ -6,10 +6,24 @@ the [command-line example](../../README.md#native-camera-publisher).
 
 ## Capture worker contract
 
-`CaptureWorker` starts the current executable with the private `__capture`
-subcommand. An embedding executable must dispatch that subcommand to
-`capture::run_capture_process` before its normal argument parser. This also
-applies to snapshot consumers that embed the worker.
+By default, `CaptureWorker` starts the current executable with the private
+`__capture` subcommand. An embedding executable must dispatch that subcommand
+to `capture::run_capture_process` before its normal argument parser.
+
+For publisher-only builds, build the publisher without the native capture
+backend and build the helper separately:
+
+```sh
+cargo build -p livekit-camera-publisher --no-default-features
+cargo build -p cameras --bin livekit-camera-capture
+```
+
+With this build, the publisher looks for `livekit-camera-capture` (with `.exe`
+on Windows) beside the running executable. Set `LIVEKIT_CAMERA_CAPTURE_HELPER`
+to an explicit helper path with either publisher build. Build both executables
+from the same revision. The helper needs the native camera build prerequisites.
+Library callers who also need `usb_camera::resolve` can enable `usb-discovery`
+separately. The publisher CLI accepts device selectors in either build.
 
 Capture supplies the newest frame. The worker stops and reaps the capture process
 if the first complete frame takes more than 15 seconds or a subsequent frame

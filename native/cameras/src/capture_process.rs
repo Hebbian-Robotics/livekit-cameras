@@ -42,7 +42,7 @@ struct CaptureArguments {
 }
 
 /// Run the capture subprocess. On Linux, eligible MJPEG frames use direct decoding
-/// when the optional system TurboJPEG library is available.
+/// when the optional system `TurboJPEG` library is available.
 /// Stdout is a binary stream. Diagnostics go to stderr.
 ///
 /// # Errors

@@ -41,21 +41,13 @@ struct CaptureArguments {
     supervisor: u32,
 }
 
-/// Private subprocess entry point; stdout is a binary stream, diagnostics use stderr.
+/// Run the capture subprocess. On Linux, eligible MJPEG frames use direct decoding
+/// when the optional system TurboJPEG library is available.
+/// Stdout is a binary stream. Diagnostics go to stderr.
 ///
 /// # Errors
 /// Returns an error if initialization, capture or writing to the pipe fails.
 pub fn run(
-    arguments: impl IntoIterator<Item = std::ffi::OsString>,
-) -> Result<(), CaptureProcessError> {
-    run_with_conversion(arguments, &mut RawCapturedFrame::into_video_reusing)
-}
-
-/// Run the standalone capture helper, with direct MJPEG decoding available on Linux.
-///
-/// # Errors
-/// Returns an error if initialization, capture or writing to the pipe fails.
-pub fn run_standalone(
     arguments: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Result<(), CaptureProcessError> {
     #[cfg(target_os = "linux")]
@@ -64,6 +56,16 @@ pub fn run_standalone(
             decoder.convert(frame, storage)
         });
     }
+    run_with_conversion(arguments, &mut RawCapturedFrame::into_video_reusing)
+}
+
+/// Run the same capture subprocess entry point used by embedded publishers.
+///
+/// # Errors
+/// Returns an error if initialization, capture or writing to the pipe fails.
+pub fn run_standalone(
+    arguments: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Result<(), CaptureProcessError> {
     run(arguments)
 }
 

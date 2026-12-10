@@ -35,9 +35,8 @@ frame and writes the last JPEG, once, to `--out`.
 
 Planar frame types, camera-name validation and RGB conversion live in the
 [camera-media crate](../camera-media/README.md), which capture consumers can use
-without pulling in capture hardware dependencies. They are re-exported from
-`cameras::conversion` and `cameras::validate_camera_name`, so existing imports
-keep working and captured frames pass directly to media consumers.
+without pulling in capture hardware dependencies. Captured frames pass directly
+to media consumers.
 
 Each result contains planar BT.601 limited-range I420 (Y then U then V, with
 ceil-divided chroma dimensions), a quality-85 JPEG, and a shared Unix nanosecond

@@ -34,9 +34,8 @@ Call `stop.cancel()` from another task to finalize the recording. The packet
 callback receives Annex B H.264 with Unix nanosecond timestamps. Segment events
 report dimensions and boundaries; output implementations should synchronize their
 own writes. A track error is reported as a `CameraError` event, and other tracks
-continue recording. `RecorderError::Media` carries camera-media validation
-failures; it replaces the former `RecorderError::Camera` variant, which carried
-a capture error. See the [camera-media migration notes](../camera-media/README.md#migrating-from-the-capture-crates-types).
+continue recording. `RecorderError::Media` carries validation failures from
+[camera-media](../camera-media/README.md).
 
 For Windows builds, set `RUSTFLAGS=-C target-feature=+crt-static` to match
 LiveKit's prebuilt WebRTC runtime. CI uses this setting when linking native tests

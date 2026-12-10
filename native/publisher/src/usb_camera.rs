@@ -76,44 +76,39 @@ pub fn resolve(identity: &UsbCameraIdentity) -> io::Result<UsbMatch<CameraDevice
         UsbMatch::Ambiguous => return Ok(UsbMatch::Ambiguous),
     };
     let devices = fs::read_dir("/sys/class/video4linux")?;
-    let index = linux_capture_indices(
-        devices.filter_map(Result::ok).map(|entry| entry.path()),
-        physical.sysfs_path(),
-    )
-    .filter(|index| {
-        v4l::Device::new(*index)
-            .and_then(|device| device.query_caps())
-            .is_ok_and(|caps| caps.capabilities.contains(Flags::VIDEO_CAPTURE))
-    })
-    .min()
-    .ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "Matching USB camera has no accessible video capture device",
-        )
-    })?;
+    let index = devices
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let parent = fs::canonicalize(entry.path().join("device")).ok()?;
+            linux_capture_index(entry.file_name().to_str()?, &parent, physical.sysfs_path())
+        })
+        .filter(|index| {
+            v4l::Device::new(*index)
+                .and_then(|device| device.query_caps())
+                .is_ok_and(|caps| caps.capabilities.contains(Flags::VIDEO_CAPTURE))
+        })
+        .min()
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Matching USB camera has no accessible video capture device",
+            )
+        })?;
 
     // WHY: Numeric selectors stop on capture loss. The publisher can then resolve USB identity again.
     Ok(UsbMatch::Unique(CameraDevice::Selector(index.to_string())))
 }
 
-#[cfg(target_os = "linux")]
-fn linux_capture_indices(
-    nodes: impl Iterator<Item = std::path::PathBuf>,
-    physical: &std::path::Path,
-) -> impl Iterator<Item = usize> {
-    nodes
-        .filter(move |path| {
-            std::fs::canonicalize(path.join("device"))
-                .is_ok_and(|device| device.starts_with(physical))
-        })
-        .filter_map(|path| {
-            path.file_name()?
-                .to_str()?
-                .strip_prefix("video")?
-                .parse()
-                .ok()
-        })
+#[cfg(any(target_os = "linux", test))]
+fn linux_capture_index(
+    node_name: &str,
+    resolved_parent: &std::path::Path,
+    usb_device: &std::path::Path,
+) -> Option<usize> {
+    if !resolved_parent.starts_with(usb_device) {
+        return None;
+    }
+    node_name.strip_prefix("video")?.parse().ok()
 }
 
 #[cfg(target_os = "macos")]
@@ -176,28 +171,21 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
-    fn linux_capture_nodes_follow_the_matching_usb_parent() -> io::Result<()> {
-        use std::{fs, os::unix::fs::symlink};
+    fn linux_capture_nodes_follow_the_matching_usb_parent() {
+        use std::path::Path;
 
-        let test_dir = tempfile::tempdir()?;
-        let wrist = test_dir.path().join("wrist");
-        let laptop = test_dir.path().join("laptop");
-        for physical_device in [&wrist, &laptop] {
-            fs::create_dir_all(physical_device.join("interface"))?;
+        let usb_device = Path::new("/sys/devices/wrist");
+        for (node, parent, expected) in [
+            ("video2", "/sys/devices/wrist/interface", Some(2)),
+            ("video3", "/sys/devices/wrist/interface", Some(3)),
+            ("video0", "/sys/devices/wrist-other/interface", None),
+            ("media0", "/sys/devices/wrist/interface", None),
+        ] {
+            assert_eq!(
+                linux_capture_index(node, Path::new(parent), usb_device),
+                expected
+            );
         }
-        let mut nodes = Vec::new();
-        for (name, device) in [("video0", &laptop), ("video2", &wrist), ("video3", &wrist)] {
-            let node = test_dir.path().join(name);
-            fs::create_dir(&node)?;
-            symlink(device.join("interface"), node.join("device"))?;
-            nodes.push(node);
-        }
-        assert_eq!(
-            linux_capture_indices(nodes.into_iter(), &wrist).collect::<Vec<_>>(),
-            [2, 3],
-        );
-        Ok(())
     }
 }

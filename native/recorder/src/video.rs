@@ -251,7 +251,6 @@ impl TimestampedEncoder {
     }
 
     fn write(&mut self, frame: &I420Frame, timestamp: u64) -> Result<(), RecorderError> {
-        frame.planes()?;
         let relative = i128::from(timestamp / 1000) - i128::from(self.first_at_unix_us);
         let pts = i64::try_from(relative.max(i128::from(self.last_pts) + 1))
             .map_err(|_| RecorderError::InvalidData("frame timestamp overflow".into()))?;
@@ -260,7 +259,7 @@ impl TimestampedEncoder {
             .pipe
             .as_mut()
             .ok_or_else(|| RecorderError::InvalidData("encoder already finished".into()))?;
-        self.frames.write_frame(pipe, pts, &frame.data)?;
+        self.frames.write_frame(pipe, pts, frame.data())?;
         Ok(())
     }
 
@@ -363,8 +362,8 @@ impl CameraWriter {
         timestamp: u64,
     ) -> Result<(), RecorderError> {
         let picture = PictureFormat {
-            width: frame.width,
-            height: frame.height,
+            width: frame.width(),
+            height: frame.height(),
             rotation,
         };
         if self

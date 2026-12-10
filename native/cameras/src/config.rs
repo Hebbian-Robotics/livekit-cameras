@@ -1,7 +1,7 @@
 use crate::CameraError;
 use std::collections::BTreeMap;
 
-pub use camera_media::validate_camera_name;
+use camera_media::validate_camera_name;
 
 /// Configure a camera from an explicit `name=device` mapping.
 ///

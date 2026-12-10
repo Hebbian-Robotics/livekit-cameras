@@ -514,110 +514,18 @@ impl<R: Read> NutReader<R> {
 )]
 mod tests {
     use super::{NutReader, NutWriter};
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-    };
+    use std::process::{Command, Stdio};
 
     const WIDTH: u32 = 640;
     const HEIGHT: u32 = 480;
-    const TIMESTAMPS: [i64; 5] = [0, 66_667, 175_111, 175_112, 5_000_000];
-
-    fn frame(value: u8) -> Vec<u8> {
-        // Larger than twice NUT's maximum distance, so every header needs its checksum.
-        vec![value; (WIDTH * HEIGHT * 3 / 2) as usize]
-    }
-
-    fn written_stream() -> Vec<u8> {
-        let mut writer = NutWriter::new(WIDTH, HEIGHT);
-        let mut bytes = Vec::new();
-        for (index, timestamp) in TIMESTAMPS.iter().enumerate() {
-            let value = u8::try_from(index).unwrap() * 40;
-            writer
-                .write_frame(&mut bytes, *timestamp, &frame(value))
-                .unwrap();
-        }
-        bytes
-    }
-
     #[test]
-    fn ffmpeg_reads_the_frames_and_timestamps_we_write() {
-        let mut ffprobe = Command::new("ffprobe")
-            .args([
-                "-v",
-                "error",
-                "-show_entries",
-                "frame=pts",
-                "-of",
-                "csv=p=0",
-                "-f",
-                "nut",
-                "-i",
-                "pipe:0",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        ffprobe
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(&written_stream())
-            .unwrap();
-        let output = ffprobe.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let timestamps: Vec<i64> = String::from_utf8(output.stdout)
-            .unwrap()
-            .lines()
-            .map(|line| line.trim_end_matches(',').parse().unwrap())
+    fn h264_packets_preserve_capture_timestamps_across_keyframes() {
+        // Include adjacent ticks, uneven gaps and timestamps beyond NUT's low-bit window.
+        let expected: Vec<_> = [0, 66_667, 175_111, 175_112, 5_000_000]
+            .into_iter()
+            .chain((51..=150).map(|index| index * 100_000))
             .collect();
-        assert_eq!(timestamps, TIMESTAMPS);
-    }
-
-    #[test]
-    fn we_read_the_packets_and_timestamps_ffmpeg_encodes() {
-        let mut ffmpeg = Command::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "nut",
-                "-i",
-                "pipe:0",
-            ])
-            .args(["-fps_mode", "vfr", "-enc_time_base", "1:1000000"])
-            .args(["-c:v", "libx264", "-bf", "0", "-f", "nut", "pipe:1"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let mut stdin = ffmpeg.stdin.take().unwrap();
-        let input = written_stream();
-        let writer = std::thread::spawn(move || stdin.write_all(&input).unwrap());
-        let mut reader = NutReader::new(ffmpeg.stdout.take().unwrap());
-        let mut timestamps = Vec::new();
-        while let Some(packet) = reader.next_packet().unwrap() {
-            assert_ne!(packet.data.len(), 0);
-            timestamps.push(packet.timestamp);
-        }
-        writer.join().unwrap();
-        assert!(ffmpeg.wait().unwrap().success());
-        assert_eq!(reader.time_base(), (1, 1_000_000));
-        assert_eq!(timestamps, TIMESTAMPS);
-    }
-
-    #[test]
-    fn frames_further_apart_than_the_low_bits_span_keep_their_timestamps() {
-        const FRAME_INTERVAL_MICROSECONDS: i64 = 100_000;
-        const FRAMES: i64 = 100;
+        let input_timestamps = expected.clone();
         let mut ffmpeg = Command::new("ffmpeg")
             .args([
                 "-hide_banner",
@@ -640,26 +548,22 @@ mod tests {
         let mut stdin = ffmpeg.stdin.take().unwrap();
         let writer = std::thread::spawn(move || {
             let mut nut = NutWriter::new(WIDTH, HEIGHT);
-            for index in 0..FRAMES {
-                let value = u8::try_from(index).unwrap();
-                nut.write_frame(
-                    &mut stdin,
-                    index * FRAME_INTERVAL_MICROSECONDS,
-                    &frame(value),
-                )
-                .unwrap();
+            // A frame larger than twice NUT's maximum distance requires a header checksum.
+            let frame_length = (WIDTH * HEIGHT * 3 / 2) as usize;
+            for (index, timestamp) in input_timestamps.into_iter().enumerate() {
+                let pixels = vec![u8::try_from(index).unwrap(); frame_length];
+                nut.write_frame(&mut stdin, timestamp, &pixels).unwrap();
             }
         });
         let mut reader = NutReader::new(ffmpeg.stdout.take().unwrap());
         let mut timestamps = Vec::new();
         while let Some(packet) = reader.next_packet().unwrap() {
+            assert_ne!(packet.data.len(), 0);
             timestamps.push(packet.timestamp);
         }
         writer.join().unwrap();
         assert!(ffmpeg.wait().unwrap().success());
-        let expected: Vec<i64> = (0..FRAMES)
-            .map(|index| index * FRAME_INTERVAL_MICROSECONDS)
-            .collect();
+        assert_eq!(reader.time_base(), (1, 1_000_000));
         assert_eq!(timestamps, expected);
     }
 }

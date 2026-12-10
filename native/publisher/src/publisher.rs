@@ -172,8 +172,7 @@ async fn publish_frames(
 ) -> Result<(), PublisherError> {
     let name = camera.name();
     let participant = room.local_participant();
-    let mut diagnostics = None;
-    let mut source: Option<NativeVideoSource> = None;
+    let mut publication: Option<PublishedTrack> = None;
     let maximum_frames_per_second = camera.publishing.stream_frame_rate();
     let publish_interval = frame_interval(maximum_frames_per_second);
     let mut next_publish_at = Instant::now();
@@ -185,7 +184,7 @@ async fn publish_frames(
                 match event {
                     Some(RoomEvent::Disconnected { reason }) => return Err(PublisherError::Disconnected(format!("{reason:?}"))),
                     Some(RoomEvent::Reconnecting) => observe(PublicationEvent::Reconnecting),
-                    Some(RoomEvent::Reconnected) if source.is_some() => observe(PublicationEvent::Publishing),
+                    Some(RoomEvent::Reconnected) if publication.is_some() => observe(PublicationEvent::Publishing),
                     None => return Err(PublisherError::Disconnected("event stream closed".to_owned())),
                     Some(_) => {}
                 }
@@ -200,14 +199,14 @@ async fn publish_frames(
             () = tokio::time::sleep_until(next_publish_at) => {}
         }
         // Read only after pacing: any intervening frames have replaced this slot.
-        let Some(frame) = frames.borrow_and_update().clone() else {
-            continue;
-        };
-        if source.is_none() {
+        if publication.is_none() {
+            let Some(frame) = frames.borrow_and_update().clone() else {
+                continue;
+            };
             let video_source = NativeVideoSource::new(
                 VideoResolution {
-                    width: frame.i420.width,
-                    height: frame.i420.height,
+                    width: frame.i420.width(),
+                    height: frame.i420.height(),
                 },
                 false,
             );
@@ -234,42 +233,48 @@ async fn publish_frames(
             }
             eprintln!(
                 "Camera {name}: publishing {}x{}",
-                frame.i420.width, frame.i420.height
+                frame.i420.width(),
+                frame.i420.height()
             );
-            diagnostics = Some(PublishingDiagnostics::start(
-                name.to_owned(),
-                track,
-                camera.publishing.diagnostics,
-            ));
-            source = Some(video_source);
+            publication = Some(PublishedTrack {
+                source: video_source,
+                diagnostics: PublishingDiagnostics::start(
+                    name.to_owned(),
+                    track,
+                    camera.publishing.diagnostics,
+                ),
+            });
             observe(PublicationEvent::Publishing);
         }
-        if let Some(video_source) = &source {
-            let Some(frame) = frames.borrow_and_update().clone() else {
-                continue;
-            };
-            let video_frame = livekit_frame(&frame)?;
-            let _ = video_source.capture_frame(&video_frame);
-            if let Some(diagnostics) = &diagnostics {
-                diagnostics.record_submission(frame.captured_at_unix_ns);
-            }
-            // Schedule from actual submission, so slow reads/encodes never cause catch-up bursts.
-            next_publish_at = Instant::now() + publish_interval;
-        }
+        let (Some(track), Some(frame)) = (&publication, frames.borrow_and_update().clone()) else {
+            continue;
+        };
+        let video_frame = livekit_frame(&frame)?;
+        let _ = track.source.capture_frame(&video_frame);
+        track
+            .diagnostics
+            .record_submission(frame.captured_at_unix_ns);
+        // Schedule from actual submission, so slow reads/encodes never cause catch-up bursts.
+        next_publish_at = Instant::now() + publish_interval;
     }
+}
+
+struct PublishedTrack {
+    source: NativeVideoSource,
+    diagnostics: PublishingDiagnostics,
 }
 
 fn livekit_frame(
     frame: &crate::capture::CapturedI420Frame,
 ) -> Result<VideoFrame<I420Buffer>, PublisherError> {
-    let planes = frame.i420.planes()?;
+    let planes = frame.i420.planes();
     // Explicit packed strides match the shared I420 plane layout.
     let mut buffer = I420Buffer::with_strides(
-        frame.i420.width,
-        frame.i420.height,
-        frame.i420.width,
-        frame.i420.width.div_ceil(2),
-        frame.i420.width.div_ceil(2),
+        frame.i420.width(),
+        frame.i420.height(),
+        frame.i420.width(),
+        frame.i420.width().div_ceil(2),
+        frame.i420.width().div_ceil(2),
     );
     let (target_y, target_u, target_v) = buffer.data_mut();
     target_y.copy_from_slice(planes.y);

@@ -50,11 +50,18 @@ struct CaptureArguments {
 pub fn run(
     arguments: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Result<(), CaptureProcessError> {
+    let arguments = CaptureArguments::parse_from(arguments);
     #[cfg(target_os = "linux")]
-    if let Some(mut decoder) = crate::mjpeg::Decoder::open() {
-        return run_with_conversion(arguments, &mut |frame, storage| {
-            decoder.convert(frame, storage)
-        });
+    match crate::mjpeg::Decoder::open() {
+        Ok(mut decoder) => {
+            return run_with_conversion(arguments, &mut |frame, storage| {
+                decoder.convert(frame, storage)
+            });
+        }
+        Err(error) => eprintln!(
+            "Camera {}: TurboJPEG could not load ({error}). Using the Rust MJPEG decoder. To enable direct decoding, install libturbojpeg0 on Debian or libturbojpeg on Ubuntu.",
+            arguments.name
+        ),
     }
     run_with_conversion(arguments, &mut RawCapturedFrame::into_video_reusing)
 }
@@ -70,10 +77,9 @@ pub fn run_standalone(
 }
 
 fn run_with_conversion(
-    arguments: impl IntoIterator<Item = std::ffi::OsString>,
+    arguments: CaptureArguments,
     convert: &mut dyn FnMut(RawCapturedFrame, Vec<u8>) -> Result<CapturedFrame, CameraError>,
 ) -> Result<(), CaptureProcessError> {
-    let arguments = CaptureArguments::parse_from(arguments);
     let supervisor = arguments.supervisor;
     camera_media::validate_camera_name(&arguments.name)?;
     #[cfg(unix)]

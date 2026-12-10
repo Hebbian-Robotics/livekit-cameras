@@ -45,18 +45,16 @@ pub(crate) struct Decoder {
 }
 
 impl Decoder {
-    pub(crate) fn open() -> Option<Self> {
+    pub(crate) fn open() -> Result<Self, libloading::Error> {
         // SAFETY: Load the system TurboJPEG ABI with local symbol visibility.
         // Retain the library until after the handle and its function pointers are finished.
         unsafe {
-            let library = Library::open(Some("libturbojpeg.so.0"), RTLD_LOCAL | RTLD_NOW).ok()?;
-            let initialize = *library.get::<Init>(b"tjInitDecompress\0").ok()?;
-            let destroy = *library.get::<Destroy>(b"tjDestroy\0").ok()?;
-            let read_header = *library.get::<ReadHeader>(b"tjDecompressHeader3\0").ok()?;
-            let decode_planes = *library
-                .get::<DecodePlanes>(b"tjDecompressToYUVPlanes\0")
-                .ok()?;
-            Some(Self {
+            let library = Library::open(Some("libturbojpeg.so.0"), RTLD_LOCAL | RTLD_NOW)?;
+            let initialize = *library.get::<Init>(b"tjInitDecompress\0")?;
+            let destroy = *library.get::<Destroy>(b"tjDestroy\0")?;
+            let read_header = *library.get::<ReadHeader>(b"tjDecompressHeader3\0")?;
+            let decode_planes = *library.get::<DecodePlanes>(b"tjDecompressToYUVPlanes\0")?;
+            Ok(Self {
                 initialize,
                 destroy,
                 read_header,
@@ -222,7 +220,7 @@ mod tests {
     #[test]
     fn direct_capture_normalizes_luma_and_averages_vertical_chroma()
     -> Result<(), Box<dyn std::error::Error>> {
-        let Some(mut decoder) = Decoder::open() else {
+        let Ok(mut decoder) = Decoder::open() else {
             // Native CI installs TurboJPEG. Local builds also support its absence.
             assert!(
                 std::env::var_os("CI").is_none(),
@@ -252,7 +250,7 @@ mod tests {
     #[test]
     fn unsupported_sampling_uses_the_existing_rgb_conversion()
     -> Result<(), Box<dyn std::error::Error>> {
-        let Some(mut decoder) = Decoder::open() else {
+        let Ok(mut decoder) = Decoder::open() else {
             assert!(
                 std::env::var_os("CI").is_none(),
                 "install libturbojpeg.so.0"

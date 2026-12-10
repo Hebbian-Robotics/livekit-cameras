@@ -70,9 +70,9 @@ fn run() -> Result<(), CameraError> {
                     println!(
                         "captured_at_unix_ns={} dimensions={}x{} i420_bytes={}",
                         frame.captured_at_unix_ns,
-                        frame.i420.width,
-                        frame.i420.height,
-                        frame.i420.data.len()
+                        frame.i420.width(),
+                        frame.i420.height(),
+                        frame.i420.data().len()
                     );
                 }
             }

@@ -249,13 +249,7 @@ fn pack_i420(frame: &BoxVideoFrame) -> Result<I420Frame, RecorderError> {
             );
         }
     }
-    let result = I420Frame {
-        width,
-        height,
-        data,
-    };
-    result.planes()?;
-    Ok(result)
+    Ok(I420Frame::new(width, height, data)?)
 }
 
 #[cfg(test)]

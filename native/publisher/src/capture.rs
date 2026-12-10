@@ -173,12 +173,7 @@ async fn read_frame(
     let length = camera_media::i420_data_len(width, height)?;
     let mut data = vec![0; length];
     output.read_exact(&mut data).await?;
-    let i420 = I420Frame {
-        width,
-        height,
-        data,
-    };
-    i420.planes()?;
+    let i420 = I420Frame::new(width, height, data)?;
     Ok(Some(CapturedI420Frame {
         captured_at_unix_ns,
         i420,
@@ -326,7 +321,7 @@ fn capture_to_pipe(
             let Ok(mut pending_state) = pending_capture.state.lock() else {
                 return;
             };
-            pending_state.error = Some(error);
+            *pending_state = PendingCaptureState::Failed(error);
             pending_capture.ready.notify_one();
         }
     });
@@ -340,15 +335,14 @@ fn capture_to_pipe(
             .state
             .lock()
             .map_err(|_| std::io::Error::other("camera capture state lock poisoned"))?;
-        while pending_state.frame.is_none() && pending_state.error.is_none() {
+        while matches!(*pending_state, PendingCaptureState::Waiting) {
             let (next_state, _) = pending_capture
                 .ready
                 .wait_timeout(pending_state, SUPERVISOR_CHECK_INTERVAL)
                 .map_err(|_| std::io::Error::other("camera capture state lock poisoned"))?;
             pending_state = next_state;
             if capture_thread.is_finished()
-                && pending_state.frame.is_none()
-                && pending_state.error.is_none()
+                && matches!(*pending_state, PendingCaptureState::Waiting)
             {
                 return Err(PublisherError::Configuration(
                     "camera reader stopped unexpectedly".to_owned(),
@@ -358,23 +352,21 @@ fn capture_to_pipe(
                 return Ok(());
             }
         }
-        if let Some(error) = pending_state.error.take() {
-            return Err(error.into());
-        }
-        let raw_frame = pending_state
-            .frame
-            .take()
-            .ok_or_else(|| std::io::Error::other("camera capture became ready without a frame"))?;
+        let raw_frame = match std::mem::take(&mut *pending_state) {
+            PendingCaptureState::Frame(frame) => frame,
+            PendingCaptureState::Failed(error) => return Err(error.into()),
+            PendingCaptureState::Waiting => continue,
+        };
         drop(pending_state);
         next_conversion_at = Instant::now() + conversion_interval;
         let frame = raw_frame.into_video_reusing(conversion_storage)?;
         // Same-executable private protocol: packed dimensions, Unix ns, then I420.
-        output.write_all(&frame.i420.width.to_le_bytes())?;
-        output.write_all(&frame.i420.height.to_le_bytes())?;
+        output.write_all(&frame.i420.width().to_le_bytes())?;
+        output.write_all(&frame.i420.height().to_le_bytes())?;
         output.write_all(&frame.captured_at_unix_ns.to_le_bytes())?;
-        output.write_all(&frame.i420.data)?;
+        output.write_all(frame.i420.data())?;
         output.flush()?;
-        conversion_storage = frame.i420.data;
+        conversion_storage = frame.i420.into_data();
     }
 }
 
@@ -384,18 +376,27 @@ struct PendingCapture<Frame> {
     ready: Condvar,
 }
 
-struct PendingCaptureState<Frame> {
-    frame: Option<Frame>,
-    error: Option<cameras::CameraError>,
+#[derive(Default)]
+enum PendingCaptureState<Frame> {
+    #[default]
+    Waiting,
+    Frame(Frame),
+    Failed(cameras::CameraError),
+}
+
+impl<Frame> PendingCaptureState<Frame> {
+    fn receive_frame(&mut self, frame: Frame) {
+        // Reader failure is terminal, even if a previously queued frame was present.
+        if !matches!(self, Self::Failed(_)) {
+            *self = Self::Frame(frame);
+        }
+    }
 }
 
 impl<Frame> Default for PendingCapture<Frame> {
     fn default() -> Self {
         Self {
-            state: Mutex::new(PendingCaptureState {
-                frame: None,
-                error: None,
-            }),
+            state: Mutex::new(PendingCaptureState::Waiting),
             ready: Condvar::new(),
         }
     }
@@ -406,7 +407,7 @@ impl<Frame> PendingCapture<Frame> {
         self.state
             .lock()
             .map_err(|_| std::io::Error::other("camera capture state lock poisoned"))?
-            .frame = Some(frame);
+            .receive_frame(frame);
         self.ready.notify_one();
         Ok(())
     }
@@ -424,14 +425,15 @@ mod tests {
 
     #[test]
     fn slow_conversion_resumes_with_the_newest_capture() {
-        let pending_capture = PendingCapture::default();
-        pending_capture.replace(1).unwrap();
-        assert_eq!(pending_capture.state.lock().unwrap().frame.take(), Some(1));
-        // Captures continue while conversion or the output pipe is busy.
-        pending_capture.replace(2).unwrap();
-        pending_capture.replace(3).unwrap();
-        pending_capture.replace(4).unwrap();
-        assert_eq!(pending_capture.state.lock().unwrap().frame.take(), Some(4));
+        let mut pending_frame = PendingCaptureState::Waiting;
+        for frame in [1, 2, 3] {
+            pending_frame.receive_frame(frame);
+        }
+        assert!(matches!(
+            std::mem::take(&mut pending_frame),
+            PendingCaptureState::Frame(3)
+        ));
+        assert!(matches!(pending_frame, PendingCaptureState::Waiting));
     }
 
     #[cfg(unix)]

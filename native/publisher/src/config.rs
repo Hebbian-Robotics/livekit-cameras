@@ -91,12 +91,38 @@ impl ReopenPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::num::NonZeroU32;
 
     #[test]
     fn camera_configuration_rejects_invalid_names_and_empty_devices() {
         assert!(CameraConfiguration::new("front".into(), "/dev/video0".into()).is_ok());
         assert!(CameraConfiguration::new("../front".into(), "0".into()).is_err());
         assert!(CameraConfiguration::new("front".into(), String::new()).is_err());
+    }
+
+    #[test]
+    fn capture_preference_and_stream_limit_have_independent_defaults() {
+        for (capture_rate, stream_rate, expected) in [
+            (None, None, (15, 15)),
+            (NonZeroU32::new(30), None, (30, 15)),
+            (None, NonZeroU32::new(8), (15, 8)),
+        ] {
+            let publishing = PublishingOptions {
+                capture: CaptureOptions {
+                    frames_per_second: capture_rate,
+                    ..CaptureOptions::default()
+                },
+                stream_frames_per_second: stream_rate,
+                ..PublishingOptions::default()
+            };
+            assert_eq!(
+                (
+                    publishing.capture.mode().frames_per_second,
+                    publishing.stream_frame_rate()
+                ),
+                expected,
+            );
+        }
     }
 
     #[test]

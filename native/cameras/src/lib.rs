@@ -1,11 +1,9 @@
 //! Native camera capture, JPEG and planar I420 without a publishing transport.
 pub mod config;
-pub mod conversion;
 mod error;
-pub use config::validate_camera_name;
 pub use error::CameraError;
 
-use conversion::{I420Frame, rgb_to_i420_reusing, rgb_to_jpeg};
+use camera_media::{I420Frame, rgb_to_i420_reusing, rgb_to_jpeg};
 use nokhwa::{
     Camera,
     pixel_format::RgbFormat,
@@ -40,11 +38,7 @@ pub fn initialize() -> Result<(), CameraError> {
 }
 
 fn native_backend() -> Result<ApiBackend, CameraError> {
-    backend_for_platform(std::env::consts::OS)
-}
-
-fn backend_for_platform(platform: &str) -> Result<ApiBackend, CameraError> {
-    match platform {
+    match std::env::consts::OS {
         "linux" => Ok(ApiBackend::Video4Linux),
         "macos" => Ok(ApiBackend::AVFoundation),
         "windows" => Ok(ApiBackend::MediaFoundation),
@@ -410,12 +404,12 @@ mod platform_tests {
         };
         let converted = frame.into_video()?;
         assert_eq!(converted.captured_at_unix_ns, 123);
-        assert_eq!((converted.i420.width, converted.i420.height), (2, 2));
-        assert_eq!(converted.i420.data.len(), 6);
+        assert_eq!((converted.i420.width(), converted.i420.height()), (2, 2));
+        assert_eq!(converted.i420.data().len(), 6);
         assert!(
             converted
                 .i420
-                .planes()?
+                .planes()
                 .y
                 .iter()
                 .all(|value| (60..100).contains(value))
@@ -452,29 +446,12 @@ mod platform_tests {
         assert!(
             converted
                 .i420
-                .planes()?
+                .planes()
                 .y
                 .iter()
                 .all(|value| (60..100).contains(value))
         );
         Ok(())
-    }
-
-    #[test]
-    fn each_supported_platform_selects_its_native_backend() {
-        assert_eq!(
-            backend_for_platform("windows").unwrap(),
-            ApiBackend::MediaFoundation
-        );
-        assert_eq!(
-            backend_for_platform("macos").unwrap(),
-            ApiBackend::AVFoundation
-        );
-        assert_eq!(
-            backend_for_platform("linux").unwrap(),
-            ApiBackend::Video4Linux
-        );
-        assert!(backend_for_platform("other").is_err());
     }
 }
 

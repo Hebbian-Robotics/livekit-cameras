@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Keep this pair in sync with webrtc-sys-build's WEBRTC_TAG.
-sdk_build_version=0.3.21
-webrtc_tag=webrtc-a545de4
+sdk_build_version=0.3.22
+webrtc_tag=webrtc-a6e4448
 
 repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 locked_version=$(awk '
@@ -20,11 +20,11 @@ fi
 case "$(uname -m)" in
 x86_64)
   platform=linux-x64-release
-  archive_digest=2ece73b9a72a2cacd73d0c62ac3a414e202f37885c3c8f49dddb43c1443ac0bd
+  archive_digest=f132b5744dc5b3d0a4a5cf5e06b8331a0a71fc955e73901cacb9f0ca027031fa
   ;;
 aarch64)
   platform=linux-arm64-release
-  archive_digest=e87dff71422c5cb1470f6cf00ecc4ad6964e746c5039831b7206b946b5d13c5f
+  archive_digest=a64d2f14e125e51ceb7a855527401df0d3fce21772c67e2aef95afff0caebdf3
   ;;
 *) exit 0 ;;
 esac

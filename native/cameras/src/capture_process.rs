@@ -41,37 +41,53 @@ struct CaptureArguments {
     supervisor: u32,
 }
 
-/// Private subprocess entry point; stdout is a binary stream, diagnostics use stderr.
+/// Run the capture subprocess. On Linux, eligible MJPEG frames use direct decoding
+/// when the optional system `TurboJPEG` library is available.
+/// Stdout is a binary stream. Diagnostics go to stderr.
 ///
 /// # Errors
 /// Returns an error if initialization, capture or writing to the pipe fails.
 pub fn run(
     arguments: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Result<(), CaptureProcessError> {
+    let arguments = CaptureArguments::parse_from(arguments);
+    #[cfg(target_os = "linux")]
+    match crate::mjpeg::Decoder::open() {
+        Ok(mut decoder) => {
+            return run_with_conversion(arguments, &mut |frame, storage| {
+                decoder.convert(frame, storage)
+            });
+        }
+        Err(error) => {
+            let diagnostic = format!(
+                "Camera {}: TurboJPEG could not load ({error}). Install libturbojpeg0 on Debian or libturbojpeg on Ubuntu.",
+                arguments.name
+            );
+            if std::env::var_os("LIVEKIT_CAMERA_REQUIRE_TURBOJPEG")
+                .is_some_and(|value| value == "1")
+            {
+                return Err(CaptureProcessError::Configuration(diagnostic));
+            }
+            eprintln!("{diagnostic} Using the Rust MJPEG decoder.");
+        }
+    }
     run_with_conversion(arguments, &mut RawCapturedFrame::into_video_reusing)
 }
 
-/// Run the standalone capture helper, with direct MJPEG decoding available on Linux.
+/// Run the same capture subprocess entry point used by embedded publishers.
 ///
 /// # Errors
 /// Returns an error if initialization, capture or writing to the pipe fails.
 pub fn run_standalone(
     arguments: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Result<(), CaptureProcessError> {
-    #[cfg(target_os = "linux")]
-    if let Some(mut decoder) = crate::mjpeg::Decoder::open() {
-        return run_with_conversion(arguments, &mut |frame, storage| {
-            decoder.convert(frame, storage)
-        });
-    }
     run(arguments)
 }
 
 fn run_with_conversion(
-    arguments: impl IntoIterator<Item = std::ffi::OsString>,
+    arguments: CaptureArguments,
     convert: &mut dyn FnMut(RawCapturedFrame, Vec<u8>) -> Result<CapturedFrame, CameraError>,
 ) -> Result<(), CaptureProcessError> {
-    let arguments = CaptureArguments::parse_from(arguments);
     let supervisor = arguments.supervisor;
     camera_media::validate_camera_name(&arguments.name)?;
     #[cfg(unix)]

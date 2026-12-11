@@ -18,6 +18,7 @@ name = "room"
 required-features = ["room-integration"]
 
 [dependencies]
+backon = "1.7.0"
 camera-frame-store = { path = "../camera-frame-store" }
 camera-media = { path = "../camera-media", features = ["jpeg"] }
 livekit = { version = "=0.13.0", features = ["rustls-tls-native-roots"] }

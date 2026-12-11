@@ -1,4 +1,5 @@
 use crate::{CameraFrames, TrackIdentity, camera_frame};
+use backon::{BackoffBuilder, ExponentialBuilder};
 use livekit::{
     Room, RoomEvent, RoomOptions,
     publication::RemoteTrackPublication,
@@ -13,6 +14,7 @@ use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 
 const FRAME_STALL_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_RECOVERY_DELAY: Duration = Duration::from_secs(60);
 const TRACK_REENABLE_DELAY: Duration = Duration::from_secs(1);
 
 /// Subscribe to room video until cancelled or disconnected. The caller owns retries.
@@ -123,6 +125,12 @@ async fn receive_video(
     let mut stream = NativeVideoStream::new(track.rtc_track());
     let mut last_decoded = None;
     let mut last_jpeg = None;
+    let retry_schedule = ExponentialBuilder::default()
+        .with_min_delay(FRAME_STALL_TIMEOUT)
+        .with_max_delay(MAX_RECOVERY_DELAY)
+        .without_max_times();
+    let mut recovery_delays = retry_schedule.build();
+    let mut recovery_allowed_at = Instant::now();
     loop {
         let frame = tokio::select! {
             () = task_stopped.cancelled() => break,
@@ -136,15 +144,28 @@ async fn receive_video(
                     report_frame_stall(&track, &camera_name, &task_sid, last_decoded, last_jpeg)
                         .await;
                 }
-                if !restart_stalled_video(&publication, &camera_name, &task_sid, &task_stopped)
-                    .await
+                if Instant::now() >= recovery_allowed_at
+                    && publication.is_enabled()
+                    && !publication.is_muted()
                 {
-                    break;
+                    if !restart_stalled_video(&publication, &camera_name, &task_sid, &task_stopped)
+                        .await
+                    {
+                        break;
+                    }
+                    let delay = recovery_delays.next().unwrap_or(MAX_RECOVERY_DELAY);
+                    recovery_allowed_at = Instant::now() + delay;
                 }
                 continue;
             }
         };
         let received_at = Instant::now();
+        if last_decoded
+            .is_none_or(|previous| received_at.duration_since(previous) >= FRAME_STALL_TIMEOUT)
+        {
+            recovery_delays = retry_schedule.build();
+            recovery_allowed_at = received_at;
+        }
         last_decoded = Some(received_at);
         let timestamp = frame
             .frame_metadata

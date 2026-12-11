@@ -32,7 +32,7 @@ for token creation and permissions.
 3. Keep the page visible and the device unlocked while streaming.
 
 The publisher sends video only, targeting 720p at 15 fps without simulcast.
-Orientation, flip, lens and zoom controls change the published image. Device
+Orientation, flip, camera selection and zoom controls change the published image. Device
 support varies. Camera capture requires a secure origin; see MDN's
 [getUserMedia security requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia#privacy_and_security).
 
@@ -56,8 +56,8 @@ participant identity for each camera.
 
 Treat invite links and QR codes as secrets. Anyone holding one can use its room
 token. Only use a hosted page you trust, or host your own copy. See the
-[browser integration reference](docs/browser-integration.md) for the URL contract,
-token handling and recording indicator.
+[browser integration reference](docs/browser-integration.md) for the URL contract
+and token handling.
 
 ## Room viewer
 

@@ -37,8 +37,7 @@
 }
 
 .phone-intro,
-.camera-name,
-.lock-note {
+.camera-name {
   color: var(--muted-foreground);
   font-size: 14px;
   line-height: 1.45;
@@ -86,25 +85,6 @@
   place-items: center;
   color: var(--video-foreground);
   pointer-events: none;
-}
-
-.recording-marker {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  background: var(--recording-surface);
-  color: var(--recording-foreground);
-}
-
-.camera-toggles button {
-  flex: 1;
-  min-height: 44px;
-}
-
-.camera-toggles button[aria-pressed="true"] {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: var(--primary-foreground);
 }
 
 .phone-status {

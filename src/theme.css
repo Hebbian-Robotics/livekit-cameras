@@ -42,8 +42,6 @@
   --success-surface: #e3f2e9;
   --video-surface: #252525;
   --video-foreground: #eaeaea;
-  --recording-surface: #bd2037;
-  --recording-foreground: #f7f7f7;
   --radius: 0.625rem;
 
   @variant dark {

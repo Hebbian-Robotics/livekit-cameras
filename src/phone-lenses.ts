@@ -1,52 +1,25 @@
-// Choosing the phone's back lens (0.5×, 1×, telephoto) and its zoom.
-//
-// Browsers expose each back lens as its own camera, named by the phone:
-// iPhones say which lens it is ("Back Ultra Wide Camera"); Android phones
-// usually just number them ("camera2 2, facing back"). Smooth zoom is a
-// track setting only some browsers offer. Where neither is available the
-// controls stay hidden and the phone streams its default back camera.
+export type CameraOption = { deviceId: string; name: string };
 
-export type Lens = { deviceId: string; name: string };
-
-type LensKind = { pattern: RegExp; name: string; order: number };
-
-// iPhone lens names, widest first. Its combined "Dual"/"Triple" cameras
-// switch lenses on their own, so they are left out.
-const NAMED_LENSES: LensKind[] = [
-  { pattern: /ultra wide/i, name: "0.5×", order: 0 },
-  { pattern: /^back camera$/i, name: "1×", order: 1 },
-  { pattern: /telephoto/i, name: "Tele", order: 2 },
+const BACK_LENS_LABELS = [
+  { pattern: /^back ultra wide camera$/i, name: "0.5×" },
+  { pattern: /^back camera$/i, name: "1×" },
+  { pattern: /^back telephoto camera$/i, name: "Tele" },
 ];
-const COMBINED_LENS = /dual|triple/i;
-const BACK_FACING = /back|rear|environment/i;
 
-// Labels are empty until the page has camera permission, so call this once
-// a camera is open.
-export async function backLenses(): Promise<Lens[]> {
+// Browsers expose camera labels after granting capture permission.
+export async function availableCameras(): Promise<CameraOption[]> {
   const devices = await navigator.mediaDevices.enumerateDevices();
-  const backCameras = devices.filter(
-    (device) =>
-      device.kind === "videoinput" &&
-      BACK_FACING.test(device.label) &&
-      !COMBINED_LENS.test(device.label),
-  );
-  const named = backCameras.flatMap((device) => {
-    const kind = NAMED_LENSES.find((lens) => lens.pattern.test(device.label));
-    return kind === undefined ? [] : [{ device, kind }];
-  });
-  if (named.length === backCameras.length) {
-    return named
-      .sort((first, second) => first.kind.order - second.kind.order)
-      .map(({ device, kind }) => ({
+  return devices
+    .filter((device) => device.kind === "videoinput" && device.deviceId)
+    .map((device, index) => {
+      const lensLabel = BACK_LENS_LABELS.find(({ pattern }) =>
+        pattern.test(device.label),
+      );
+      return {
         deviceId: device.deviceId,
-        name: kind.name,
-      }));
-  }
-  // Unnamed lenses: which is wider is unknown, so number them.
-  return backCameras.map((device, index) => ({
-    deviceId: device.deviceId,
-    name: `Lens ${index + 1}`,
-  }));
+        name: lensLabel?.name ?? (device.label || `Camera ${index + 1}`),
+      };
+    });
 }
 
 export type ZoomRange = { min: number; max: number; step: number };

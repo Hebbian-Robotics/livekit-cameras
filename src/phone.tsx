@@ -79,10 +79,11 @@ type CameraSession = {
   releaseConnection: () => void;
 };
 
-function captureOptions(deviceId?: string): VideoCaptureOptions {
+function captureOptions(
+  deviceId?: VideoCaptureOptions["deviceId"],
+): VideoCaptureOptions {
   return {
-    ...(deviceId ? { deviceId: { ideal: deviceId } } : {}),
-    facingMode: "environment",
+    ...(deviceId ? { deviceId } : { facingMode: "environment" }),
     resolution: {
       ...VideoPresets.h720.resolution,
       frameRate: PHONE_CAMERA_FRAME_RATE,
@@ -293,7 +294,12 @@ export function PhoneCamera({
     let track: LocalVideoTrack | null = null;
     let output: Awaited<ReturnType<typeof createOrientedOutput>> | null = null;
     try {
-      track = await createLocalVideoTrack(captureOptions(rememberedCamera()));
+      const preferredCameraId = rememberedCamera();
+      track = await createLocalVideoTrack(
+        captureOptions(
+          preferredCameraId ? { ideal: preferredCameraId } : undefined,
+        ),
+      );
       if (generation.current !== currentGeneration) {
         track.stop();
         return;
@@ -372,10 +378,7 @@ export function PhoneCamera({
     const current = session.current;
     if (!current) return;
     try {
-      await current.track.restartTrack({
-        ...captureOptions(),
-        deviceId: { exact: deviceId },
-      });
+      await current.track.restartTrack(captureOptions({ exact: deviceId }));
       if (session.current !== current) {
         current.track.stop();
         return;

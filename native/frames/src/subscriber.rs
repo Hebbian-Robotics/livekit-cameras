@@ -1,14 +1,21 @@
 use crate::{CameraFrames, TrackIdentity, camera_frame};
+use backon::{BackoffBuilder, ExponentialBuilder};
 use livekit::{
-    Room, RoomEvent, RoomOptions, track::RemoteTrack,
-    webrtc::video_stream::native::NativeVideoStream,
+    Room, RoomEvent, RoomOptions,
+    publication::RemoteTrackPublication,
+    track::{RemoteTrack, RemoteVideoTrack},
+    webrtc::{stats::RtcStats, video_stream::native::NativeVideoStream},
 };
 use std::{
     collections::HashMap,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
+
+const FRAME_STALL_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_RECOVERY_DELAY: Duration = Duration::from_secs(60);
+const TRACK_REENABLE_DELAY: Duration = Duration::from_secs(1);
 
 /// Subscribe to room video until cancelled or disconnected. The caller owns retries.
 /// Tracks are removed and decoder tasks joined before returning.
@@ -36,67 +43,30 @@ pub async fn subscribe(
             Some(RoomEvent::TrackSubscribed {
                 track: RemoteTrack::Video(track),
                 participant,
-                ..
+                publication,
             }) => {
                 let sid = track.sid().to_string();
                 if let Some((cancel, task)) = tasks.remove(&sid) {
                     cancel.cancel();
                     let _ = task.await;
                 }
+                let camera_name = participant.identity().to_string();
                 frames.register(TrackIdentity {
-                    participant: participant.identity().to_string(),
+                    participant: camera_name.clone(),
                     track_sid: sid.clone(),
                 });
                 let track_stopped = stopped.child_token();
                 let task_stopped = track_stopped.clone();
                 let output = frames.clone();
                 let task_sid = sid.clone();
-                let task = tokio::spawn(async move {
-                    let mut stream = NativeVideoStream::new(track.rtc_track());
-                    loop {
-                        let frame = tokio::select! {
-                            () = task_stopped.cancelled() => break,
-                            frame = stream.next() => match frame { Some(frame) => frame, None => break },
-                        };
-                        let received_at = Instant::now();
-                        let timestamp = frame
-                            .frame_metadata
-                            .as_ref()
-                            .and_then(|metadata| metadata.user_timestamp)
-                            .filter(|timestamp| *timestamp != 0)
-                            .map_or_else(
-                                || {
-                                    SystemTime::now()
-                                        .duration_since(UNIX_EPOCH)
-                                        .unwrap_or_default()
-                                        .as_nanos()
-                                },
-                                |timestamp| u128::from(timestamp) * 1000,
-                            );
-                        // One conversion at a time. The SDK retains only the newest waiting frame.
-                        let converted = tokio::task::spawn_blocking(move || {
-                            camera_frame(
-                                &frame.buffer.to_i420(),
-                                frame.rotation,
-                                timestamp,
-                                received_at,
-                            )
-                        })
-                        .await;
-                        match converted {
-                            Ok(Ok(image)) => {
-                                output.insert(&task_sid, image);
-                            }
-                            Ok(Err(error)) => eprintln!("Frame conversion for {task_sid}: {error}"),
-                            Err(error) => {
-                                eprintln!("Frame conversion task for {task_sid}: {error}");
-                                break;
-                            }
-                        }
-                    }
-                    stream.close();
-                    output.remove(&task_sid);
-                });
+                let task = tokio::spawn(receive_video(
+                    track,
+                    publication,
+                    camera_name,
+                    task_sid,
+                    output,
+                    task_stopped,
+                ));
                 tasks.insert(sid, (track_stopped, task));
             }
             Some(RoomEvent::TrackUnsubscribed { track, .. }) => {
@@ -119,4 +89,149 @@ pub async fn subscribe(
         frames.remove(&sid);
     }
     room.close().await
+}
+
+async fn restart_stalled_video(
+    publication: &RemoteTrackPublication,
+    camera_name: &str,
+    track_sid: &str,
+    stopped: &CancellationToken,
+) -> bool {
+    if publication.is_muted() || !publication.is_enabled() {
+        return true;
+    }
+    eprintln!(
+        "Camera {camera_name} ({track_sid}, {}) stalled; restarting video delivery",
+        publication.mime_type(),
+    );
+    publication.set_enabled(false);
+    tokio::select! {
+        () = stopped.cancelled() => false,
+        () = tokio::time::sleep(TRACK_REENABLE_DELAY) => {
+            publication.set_enabled(true);
+            true
+        }
+    }
+}
+
+async fn receive_video(
+    track: RemoteVideoTrack,
+    publication: RemoteTrackPublication,
+    camera_name: String,
+    task_sid: String,
+    output: CameraFrames,
+    task_stopped: CancellationToken,
+) {
+    let mut stream = NativeVideoStream::new(track.rtc_track());
+    let mut last_decoded = None;
+    let mut last_jpeg = None;
+    let retry_schedule = ExponentialBuilder::default()
+        .with_min_delay(FRAME_STALL_TIMEOUT)
+        .with_max_delay(MAX_RECOVERY_DELAY)
+        .without_max_times();
+    let mut recovery_delays = retry_schedule.build();
+    let mut recovery_allowed_at = Instant::now();
+    loop {
+        let frame = tokio::select! {
+            () = task_stopped.cancelled() => break,
+            frame = tokio::time::timeout(FRAME_STALL_TIMEOUT, stream.next()) => frame,
+        };
+        let frame = match frame {
+            Ok(Some(frame)) => frame,
+            Ok(None) => break,
+            Err(_) => {
+                if publication.is_enabled() && !publication.is_muted() {
+                    report_frame_stall(&track, &camera_name, &task_sid, last_decoded, last_jpeg)
+                        .await;
+                }
+                if Instant::now() >= recovery_allowed_at
+                    && publication.is_enabled()
+                    && !publication.is_muted()
+                {
+                    if !restart_stalled_video(&publication, &camera_name, &task_sid, &task_stopped)
+                        .await
+                    {
+                        break;
+                    }
+                    let delay = recovery_delays.next().unwrap_or(MAX_RECOVERY_DELAY);
+                    recovery_allowed_at = Instant::now() + delay;
+                }
+                continue;
+            }
+        };
+        let received_at = Instant::now();
+        if last_decoded
+            .is_none_or(|previous| received_at.duration_since(previous) >= FRAME_STALL_TIMEOUT)
+        {
+            recovery_delays = retry_schedule.build();
+            recovery_allowed_at = received_at;
+        }
+        last_decoded = Some(received_at);
+        let timestamp = frame
+            .frame_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.user_timestamp)
+            .filter(|timestamp| *timestamp != 0)
+            .map_or_else(
+                || {
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos()
+                },
+                |timestamp| u128::from(timestamp) * 1000,
+            );
+        // One conversion at a time. The SDK retains only the newest waiting frame.
+        let converted = tokio::task::spawn_blocking(move || {
+            camera_frame(
+                &frame.buffer.to_i420(),
+                frame.rotation,
+                timestamp,
+                received_at,
+            )
+        })
+        .await;
+        match converted {
+            Ok(Ok(image)) => {
+                last_jpeg = Some(Instant::now());
+                output.insert(&task_sid, image);
+            }
+            Ok(Err(error)) => eprintln!("Frame conversion for {task_sid}: {error}"),
+            Err(error) => {
+                eprintln!("Frame conversion task for {task_sid}: {error}");
+                break;
+            }
+        }
+    }
+    stream.close();
+    output.remove(&task_sid);
+}
+
+async fn report_frame_stall(
+    track: &RemoteVideoTrack,
+    camera_name: &str,
+    track_sid: &str,
+    last_decoded: Option<Instant>,
+    last_jpeg: Option<Instant>,
+) {
+    let now = Instant::now();
+    let decoded_age = last_decoded.map(|time| now.duration_since(time));
+    let jpeg_age = last_jpeg.map(|time| now.duration_since(time));
+    eprintln!(
+        "Camera {camera_name} ({track_sid}) frame stall: last decoded age={decoded_age:?}, last JPEG age={jpeg_age:?}"
+    );
+    if let Ok(Ok(stats)) = tokio::time::timeout(Duration::from_secs(1), track.get_stats()).await {
+        for entry in stats {
+            if let RtcStats::InboundRtp(rtp) = entry {
+                eprintln!(
+                    "Camera {camera_name} ({track_sid}) RTP: packets_received={}, packets_lost={}, frames_decoded={}, frames_dropped={}, last_packet_received_timestamp={}",
+                    rtp.received.packets_received,
+                    rtp.received.packets_lost,
+                    rtp.inbound.frames_decoded,
+                    rtp.inbound.frames_dropped,
+                    rtp.inbound.last_packet_received_timestamp,
+                );
+            }
+        }
+    }
 }

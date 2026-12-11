@@ -3,7 +3,7 @@ use livekit::{
     Room, RoomEvent, RoomOptions,
     publication::RemoteTrackPublication,
     track::{RemoteTrack, RemoteVideoTrack},
-    webrtc::video_stream::native::NativeVideoStream,
+    webrtc::{stats::RtcStats, video_stream::native::NativeVideoStream},
 };
 use std::{
     collections::HashMap,
@@ -121,6 +121,8 @@ async fn receive_video(
     task_stopped: CancellationToken,
 ) {
     let mut stream = NativeVideoStream::new(track.rtc_track());
+    let mut last_decoded = None;
+    let mut last_jpeg = None;
     loop {
         let frame = tokio::select! {
             () = task_stopped.cancelled() => break,
@@ -130,6 +132,10 @@ async fn receive_video(
             Ok(Some(frame)) => frame,
             Ok(None) => break,
             Err(_) => {
+                if publication.is_enabled() && !publication.is_muted() {
+                    report_frame_stall(&track, &camera_name, &task_sid, last_decoded, last_jpeg)
+                        .await;
+                }
                 if !restart_stalled_video(&publication, &camera_name, &task_sid, &task_stopped)
                     .await
                 {
@@ -139,6 +145,7 @@ async fn receive_video(
             }
         };
         let received_at = Instant::now();
+        last_decoded = Some(received_at);
         let timestamp = frame
             .frame_metadata
             .as_ref()
@@ -165,6 +172,7 @@ async fn receive_video(
         .await;
         match converted {
             Ok(Ok(image)) => {
+                last_jpeg = Some(Instant::now());
                 output.insert(&task_sid, image);
             }
             Ok(Err(error)) => eprintln!("Frame conversion for {task_sid}: {error}"),
@@ -176,4 +184,33 @@ async fn receive_video(
     }
     stream.close();
     output.remove(&task_sid);
+}
+
+async fn report_frame_stall(
+    track: &RemoteVideoTrack,
+    camera_name: &str,
+    track_sid: &str,
+    last_decoded: Option<Instant>,
+    last_jpeg: Option<Instant>,
+) {
+    let now = Instant::now();
+    let decoded_age = last_decoded.map(|time| now.duration_since(time));
+    let jpeg_age = last_jpeg.map(|time| now.duration_since(time));
+    eprintln!(
+        "Camera {camera_name} ({track_sid}) frame stall: last decoded age={decoded_age:?}, last JPEG age={jpeg_age:?}"
+    );
+    if let Ok(Ok(stats)) = tokio::time::timeout(Duration::from_secs(1), track.get_stats()).await {
+        for entry in stats {
+            if let RtcStats::InboundRtp(rtp) = entry {
+                eprintln!(
+                    "Camera {camera_name} ({track_sid}) RTP: packets_received={}, packets_lost={}, frames_decoded={}, frames_dropped={}, last_packet_received_timestamp={}",
+                    rtp.received.packets_received,
+                    rtp.received.packets_lost,
+                    rtp.inbound.frames_decoded,
+                    rtp.inbound.frames_dropped,
+                    rtp.inbound.last_packet_received_timestamp,
+                );
+            }
+        }
+    }
 }

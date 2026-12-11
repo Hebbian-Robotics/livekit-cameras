@@ -29,11 +29,12 @@ for token creation and permissions.
 1. In **Setup**, enter the server URL and a camera-publishing token, then save
    the connection. A publishing invite link or QR code opens **Stream** directly.
 2. In **Stream**, select **Start streaming** and allow camera access.
-3. Keep the page visible and the device unlocked while streaming.
+3. Keep the page open and the device unlocked while streaming.
 
 The publisher sends video only, targeting 720p at 15 fps without simulcast.
-Orientation, flip, camera selection and zoom controls change the published image. Device
-support varies. Camera capture requires a secure origin; see MDN's
+Automatic orientation publishes directly from the camera, so the stream can continue in a background tab on browsers that allow camera capture there. Select Portrait
+or Landscape before starting if you need rotation or flip, and keep the publisher
+visible in those modes. Camera selection and zoom depend on the device. Camera capture requires a secure origin; see MDN's
 [getUserMedia security requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia#privacy_and_security).
 
 ### Create an invite

@@ -34,7 +34,6 @@ jobs:
           tar -C target/release -czf dist/livekit-camera-publisher-linux-arm64.tar.gz livekit-camera-publisher
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          retention-days: 7
           name: livekit-camera-publisher-linux-arm64
           path: dist/livekit-camera-publisher-linux-arm64.tar.gz
           if-no-files-found: error

@@ -13,6 +13,7 @@ import {
   RectangleHorizontalIcon,
   RectangleVerticalIcon,
   RotateCwIcon,
+  VideoIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -63,19 +64,22 @@ import "./phone.css";
 const PHONE_CAMERA_FRAME_RATE = 15;
 const CHOSEN_CAMERA_KEY = "phone-camera-lens";
 
+type VideoOrientation = CameraOrientation | "automatic";
+
 const orientationOptions = {
+  automatic: { label: "Automatic", Icon: VideoIcon },
   portrait: { label: "Portrait", Icon: RectangleVerticalIcon },
   landscape: { label: "Landscape", Icon: RectangleHorizontalIcon },
 } satisfies Record<
-  CameraOrientation,
+  VideoOrientation,
   { label: string; Icon: typeof RectangleVerticalIcon }
 >;
 
 type CameraSession = {
   room: Room;
   track: LocalVideoTrack;
-  stopOutput: () => void;
-  refreshOutput: () => Promise<void>;
+  output: Awaited<ReturnType<typeof createOrientedOutput>> | null;
+  publishedTrack: LocalVideoTrack;
   releaseConnection: () => void;
 };
 
@@ -109,7 +113,7 @@ function rememberCamera(deviceId: string): void {
 
 async function createOrientedOutput(
   cameraTrack: LocalVideoTrack,
-  orientation: { current: CameraOrientation },
+  orientation: CameraOrientation,
   flipped: { current: boolean },
 ): Promise<{
   track: LocalVideoTrack;
@@ -139,14 +143,14 @@ async function createOrientedOutput(
       const frame = orientedFrameSize(
         source.videoWidth,
         source.videoHeight,
-        orientation.current,
+        orientation,
       );
       if (canvas.width !== frame.width || canvas.height !== frame.height) {
         canvas.width = frame.width;
         canvas.height = frame.height;
       }
       context.save();
-      if ((orientation.current === "landscape") !== flipped.current) {
+      if ((orientation === "landscape") !== flipped.current) {
         context.translate(canvas.width, canvas.height);
         context.rotate(Math.PI);
       }
@@ -165,7 +169,7 @@ async function createOrientedOutput(
     const initialFrame = orientedFrameSize(
       source.videoWidth || 1280,
       source.videoHeight || 720,
-      orientation.current,
+      orientation,
     );
     canvas.width = initialFrame.width;
     canvas.height = initialFrame.height;
@@ -182,7 +186,7 @@ async function createOrientedOutput(
       },
       stop: () => {
         cancelAnimationFrame(animationFrame);
-        output.stop();
+        output?.stop();
         source.srcObject = null;
       },
     };
@@ -208,9 +212,11 @@ export function PhoneCamera({
       ? "streaming"
       : "idle";
   const [status, setStatus] = useState("Ready to stream.");
-  const [orientation, setOrientation] =
-    useState<CameraOrientation>("landscape");
-  const orientationRef = useRef<CameraOrientation>("landscape");
+  const [orientation, setOrientation] = useState<VideoOrientation>("automatic");
+  const [videoFlow, setVideoFlow] = useState<"waiting" | "sending" | "stalled">(
+    "waiting",
+  );
+  const orientationRef = useRef<VideoOrientation>("automatic");
   const [flipped, setFlipped] = useState(false);
   const flippedRef = useRef(false);
   const [cameras, setCameras] = useState<CameraOption[]>([]);
@@ -245,7 +251,7 @@ export function PhoneCamera({
     const current = session.current;
     session.current = null;
     if (current) {
-      current.stopOutput();
+      current.output?.stop();
       current.track.stop();
       if (preview.current) preview.current.srcObject = null;
       void current.room
@@ -289,6 +295,7 @@ export function PhoneCamera({
     let sessionOwnsConnection = false;
     const currentGeneration = ++generation.current;
     setStatus("Connecting…");
+    setVideoFlow("waiting");
     const room = new Room({ adaptiveStream: false, dynacast: false });
     let stage: PhoneStartStage = "camera";
     let track: LocalVideoTrack | null = null;
@@ -306,18 +313,25 @@ export function PhoneCamera({
       }
       sendCameraEvent({ type: "CAPTURED" });
       stage = "prepare";
-      output = await createOrientedOutput(track, orientationRef, flippedRef);
+      // The device track keeps publishing when the browser pauses canvas animation.
+      const selectedOrientation = orientationRef.current;
+      if (selectedOrientation !== "automatic") {
+        output = await createOrientedOutput(
+          track,
+          selectedOrientation,
+          flippedRef,
+        );
+      }
+      const publishedTrack = output?.track ?? track;
       if (generation.current !== currentGeneration) {
-        output.stop();
+        output?.stop();
         track.stop();
         return;
       }
-      if (preview.current) output.track.attach(preview.current);
+      if (preview.current) publishedTrack.attach(preview.current);
       room
         .on(RoomEvent.Reconnecting, () => setStatus("Reconnecting…"))
-        .on(RoomEvent.Reconnected, () =>
-          setStatus("Live: publishing camera video to the room."),
-        )
+        .on(RoomEvent.Reconnected, () => setStatus("Connected to the room."))
         .on(RoomEvent.Disconnected, () => {
           if (session.current?.room === room) {
             stop();
@@ -328,14 +342,14 @@ export function PhoneCamera({
       stage = "connect";
       await room.connect(connection.serverUrl, connection.token.value);
       if (generation.current !== currentGeneration) {
-        output.stop();
+        output?.stop();
         track.stop();
         await room.disconnect();
         return;
       }
       sendCameraEvent({ type: "CONNECTED" });
       stage = "publish";
-      await room.localParticipant.publishTrack(output.track, {
+      await room.localParticipant.publishTrack(publishedTrack, {
         source: Track.Source.Camera,
         simulcast: false,
         videoEncoding: {
@@ -344,7 +358,7 @@ export function PhoneCamera({
         },
       });
       if (generation.current !== currentGeneration) {
-        output.stop();
+        output?.stop();
         track.stop();
         await room.disconnect();
         return;
@@ -352,13 +366,13 @@ export function PhoneCamera({
       session.current = {
         room,
         track,
-        stopOutput: output.stop,
-        refreshOutput: output.refresh,
+        output,
+        publishedTrack,
         releaseConnection,
       };
       sessionOwnsConnection = true;
       sendCameraEvent({ type: "PUBLISHED" });
-      setStatus("Live: publishing camera video to the room.");
+      setStatus("Connected to the room.");
       void keepScreenAwake();
       await updateCameraControls(track);
     } catch (error: unknown) {
@@ -383,7 +397,7 @@ export function PhoneCamera({
         current.track.stop();
         return;
       }
-      await current.refreshOutput();
+      await current.output?.refresh();
       rememberCamera(deviceId);
     } catch (error: unknown) {
       setStatus(
@@ -413,7 +427,7 @@ export function PhoneCamera({
         void current.track
           .restartTrack()
           .then(async () => {
-            if (session.current === current) await current.refreshOutput();
+            if (session.current === current) await current.output?.refresh();
             else current.track.stop();
           })
           .catch((error: unknown) => {
@@ -430,6 +444,42 @@ export function PhoneCamera({
     };
   }, [closeSession, keepScreenAwake, stop]);
 
+  useEffect(() => {
+    const current = session.current;
+    if (cameraState !== "streaming" || !current) return;
+    let active = true;
+    let previousFrames = 0;
+    let lastProgress = performance.now();
+    let sampleTimer: ReturnType<typeof setTimeout>;
+    async function sampleOutboundVideo(track: LocalVideoTrack): Promise<void> {
+      const report = await track.getRTCStatsReport().catch(() => undefined);
+      if (!active) return;
+      let frames = 0;
+      report?.forEach((entry) => {
+        if (
+          entry.type === "outbound-rtp" &&
+          typeof entry.framesSent === "number"
+        ) {
+          frames += entry.framesSent;
+        }
+      });
+      const now = performance.now();
+      if (frames > previousFrames) {
+        lastProgress = now;
+        setVideoFlow("sending");
+      } else if (now - lastProgress >= 4000) {
+        setVideoFlow("stalled");
+      }
+      previousFrames = frames;
+      sampleTimer = setTimeout(() => void sampleOutboundVideo(track), 1000);
+    }
+    void sampleOutboundVideo(current.publishedTrack);
+    return () => {
+      active = false;
+      clearTimeout(sampleTimer);
+    };
+  }, [cameraState]);
+
   const { label: orientationLabel, Icon: OrientationIcon } =
     orientationOptions[orientation];
 
@@ -439,10 +489,14 @@ export function PhoneCamera({
         <h1>Browser camera</h1>
         <Badge
           variant="secondary"
-          className={`connection-badge ${cameraState === "streaming" ? "is-live" : ""}`}
+          className={`connection-badge ${cameraState === "streaming" && videoFlow === "sending" ? "is-live" : ""}`}
         >
           {cameraState === "streaming"
-            ? "Live"
+            ? videoFlow === "sending"
+              ? "Live"
+              : videoFlow === "stalled"
+                ? "Video stalled"
+                : "Waiting for video"
             : cameraState === "starting"
               ? "Connecting"
               : "Offline"}
@@ -475,6 +529,7 @@ export function PhoneCamera({
               label={`Video orientation: ${orientationLabel}`}
               tooltip="Change video orientation"
               variant="outline"
+              disabled={cameraState !== "idle"}
             >
               <OrientationIcon aria-hidden="true" />
             </DropdownMenuIconTrigger>
@@ -484,6 +539,7 @@ export function PhoneCamera({
                 value={orientation}
                 onValueChange={(selectedOrientation) => {
                   if (
+                    selectedOrientation !== "automatic" &&
                     selectedOrientation !== "portrait" &&
                     selectedOrientation !== "landscape"
                   )
@@ -492,20 +548,22 @@ export function PhoneCamera({
                   setOrientation(selectedOrientation);
                 }}
               >
-                {(["portrait", "landscape"] as const).map((option) => {
-                  const { label, Icon } = orientationOptions[option];
-                  return (
-                    <DropdownMenuRadioItem
-                      className="min-h-11"
-                      closeOnClick
-                      key={option}
-                      value={option}
-                    >
-                      <Icon aria-hidden="true" />
-                      {label}
-                    </DropdownMenuRadioItem>
-                  );
-                })}
+                {(["automatic", "portrait", "landscape"] as const).map(
+                  (option) => {
+                    const { label, Icon } = orientationOptions[option];
+                    return (
+                      <DropdownMenuRadioItem
+                        className="min-h-11"
+                        closeOnClick
+                        key={option}
+                        value={option}
+                      >
+                        <Icon aria-hidden="true" />
+                        {label}
+                      </DropdownMenuRadioItem>
+                    );
+                  },
+                )}
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -516,7 +574,8 @@ export function PhoneCamera({
                   aria-label="Flip 180°"
                   className="size-11 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
                   variant="outline"
-                  pressed={flipped}
+                  disabled={orientation === "automatic"}
+                  pressed={orientation !== "automatic" && flipped}
                   onPressedChange={(pressed) => {
                     flippedRef.current = pressed;
                     setFlipped(pressed);
@@ -532,6 +591,9 @@ export function PhoneCamera({
             <TooltipContent sideOffset={8}>Flip 180°</TooltipContent>
           </Tooltip>
         </div>
+        {orientation !== "automatic" && (
+          <p>Keep this tab visible while streaming with manual orientation.</p>
+        )}
       </FieldSet>
       {cameras.length > 1 && (
         <Field>

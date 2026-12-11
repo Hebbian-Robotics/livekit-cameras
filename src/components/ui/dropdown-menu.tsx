@@ -24,7 +24,8 @@ function DropdownMenuIconTrigger({
   className,
   chevronClassName,
   variant = "ghost",
-}: Pick<ComponentProps<typeof Button>, "className" | "variant"> & {
+  disabled,
+}: Pick<ComponentProps<typeof Button>, "className" | "variant" | "disabled"> & {
   label: string;
   tooltip: string;
   children: ReactNode;
@@ -35,6 +36,7 @@ function DropdownMenuIconTrigger({
       <TooltipTrigger
         render={
           <DropdownMenuTrigger
+            disabled={disabled}
             render={
               <Button
                 className={cn(

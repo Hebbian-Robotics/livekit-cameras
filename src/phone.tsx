@@ -37,7 +37,6 @@ import {
 } from "@/components/ui/native-select";
 import { Slider } from "@/components/ui/slider";
 import { Toggle } from "@/components/ui/toggle";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Tooltip,
   TooltipContent,
@@ -48,9 +47,9 @@ import { phoneCameraMachine } from "./phone-camera-machine.js";
 import { type PhoneStartStage, phoneStartError } from "./phone-errors.js";
 import {
   applyZoom,
-  backLenses,
+  availableCameras,
+  type CameraOption,
   currentZoom,
-  type Lens,
   type ZoomRange,
   zoomRange,
 } from "./phone-lenses.js";
@@ -62,7 +61,7 @@ import type { ClaimRoomConnection, RoomConnection } from "./room-connection.js";
 import "./phone.css";
 
 const PHONE_CAMERA_FRAME_RATE = 15;
-const CHOSEN_LENS_KEY = "phone-camera-lens";
+const CHOSEN_CAMERA_KEY = "phone-camera-lens";
 
 const orientationOptions = {
   portrait: { label: "Portrait", Icon: RectangleVerticalIcon },
@@ -91,17 +90,17 @@ function captureOptions(deviceId?: string): VideoCaptureOptions {
   };
 }
 
-function rememberedLens(): string | undefined {
+function rememberedCamera(): string | undefined {
   try {
-    return localStorage.getItem(CHOSEN_LENS_KEY) ?? undefined;
+    return localStorage.getItem(CHOSEN_CAMERA_KEY) ?? undefined;
   } catch {
     return undefined;
   }
 }
 
-function rememberLens(deviceId: string): void {
+function rememberCamera(deviceId: string): void {
   try {
-    localStorage.setItem(CHOSEN_LENS_KEY, deviceId);
+    localStorage.setItem(CHOSEN_CAMERA_KEY, deviceId);
   } catch {
     // Streaming works even when browser storage is unavailable.
   }
@@ -213,9 +212,8 @@ export function PhoneCamera({
   const orientationRef = useRef<CameraOrientation>("landscape");
   const [flipped, setFlipped] = useState(false);
   const flippedRef = useRef(false);
-  const [lenses, setLenses] = useState<Lens[]>([]);
-  const [cameras, setCameras] = useState<Lens[]>([]);
-  const [activeLens, setActiveLens] = useState<string | undefined>();
+  const [cameras, setCameras] = useState<CameraOption[]>([]);
+  const [activeCameraId, setActiveCameraId] = useState<string | undefined>();
   const [zoom, setZoom] = useState<{ range: ZoomRange; value: number } | null>(
     null,
   );
@@ -261,29 +259,15 @@ export function PhoneCamera({
   const stop = useCallback((): void => {
     sendCameraEvent({ type: "STOP" });
     setStatus("Not streaming.");
-    setLenses([]);
     setCameras([]);
     setZoom(null);
   }, [sendCameraEvent]);
 
   async function updateCameraControls(track: LocalVideoTrack): Promise<void> {
-    const [available, devices] = await Promise.all([
-      backLenses().catch((): Lens[] => []),
-      navigator.mediaDevices
-        .enumerateDevices()
-        .catch((): MediaDeviceInfo[] => []),
-    ]);
+    const cameraOptions = await availableCameras().catch(() => []);
     if (session.current?.track !== track) return;
-    setLenses(available);
-    setCameras(
-      devices
-        .filter((device) => device.kind === "videoinput" && device.deviceId)
-        .map((device, index) => ({
-          deviceId: device.deviceId,
-          name: device.label || `Camera ${index + 1}`,
-        })),
-    );
-    setActiveLens(track.mediaStreamTrack.getSettings().deviceId);
+    setCameras(cameraOptions);
+    setActiveCameraId(track.mediaStreamTrack.getSettings().deviceId);
     const range = zoomRange(track.mediaStreamTrack);
     setZoom(
       range
@@ -309,7 +293,7 @@ export function PhoneCamera({
     let track: LocalVideoTrack | null = null;
     let output: Awaited<ReturnType<typeof createOrientedOutput>> | null = null;
     try {
-      track = await createLocalVideoTrack(captureOptions(rememberedLens()));
+      track = await createLocalVideoTrack(captureOptions(rememberedCamera()));
       if (generation.current !== currentGeneration) {
         track.stop();
         return;
@@ -384,7 +368,7 @@ export function PhoneCamera({
     }
   }
 
-  async function switchLens(deviceId: string): Promise<void> {
+  async function switchCamera(deviceId: string): Promise<void> {
     const current = session.current;
     if (!current) return;
     try {
@@ -397,10 +381,10 @@ export function PhoneCamera({
         return;
       }
       await current.refreshOutput();
-      rememberLens(deviceId);
+      rememberCamera(deviceId);
     } catch (error: unknown) {
       setStatus(
-        `Could not switch lens: ${errorMessage(error, "unknown error")}`,
+        `Could not switch camera: ${errorMessage(error, "unknown error")}`,
       );
     }
     if (session.current === current) await updateCameraControls(current.track);
@@ -552,10 +536,10 @@ export function PhoneCamera({
           <NativeSelect
             id="camera-device"
             className="[&_select]:min-h-11"
-            value={activeLens ?? ""}
+            value={activeCameraId ?? ""}
             onChange={(event) => {
               const selectedDeviceId = event.currentTarget.value;
-              if (selectedDeviceId) void switchLens(selectedDeviceId);
+              if (selectedDeviceId) void switchCamera(selectedDeviceId);
             }}
           >
             <NativeSelectOption value="" disabled>
@@ -568,28 +552,6 @@ export function PhoneCamera({
             ))}
           </NativeSelect>
         </Field>
-      )}
-      {lenses.length > 1 && (
-        <FieldSet className="gap-2">
-          <FieldLegend variant="label" id="camera-lens-label">
-            Lens
-          </FieldLegend>
-          <ToggleGroup
-            aria-labelledby="camera-lens-label"
-            className="camera-toggles w-full flex-wrap"
-            variant="outline"
-            value={activeLens ? [activeLens] : []}
-            onValueChange={([deviceId]) => {
-              if (deviceId) void switchLens(deviceId);
-            }}
-          >
-            {lenses.map((lens) => (
-              <ToggleGroupItem key={lens.deviceId} value={lens.deviceId}>
-                {lens.name}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </FieldSet>
       )}
       {zoom && (
         <Field orientation="horizontal">

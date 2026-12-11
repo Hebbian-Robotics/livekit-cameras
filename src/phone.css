@@ -87,17 +87,6 @@
   pointer-events: none;
 }
 
-.camera-toggles button {
-  flex: 1;
-  min-height: 44px;
-}
-
-.camera-toggles button[aria-pressed="true"] {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: var(--primary-foreground);
-}
-
 .phone-status {
   min-height: 21px;
   font-size: 14px;

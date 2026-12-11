@@ -27,13 +27,6 @@ connection that used the credentials you changed.
 The page displays decoded identity/expiry information; LiveKit verifies access.
 API secrets belong on your trusted backend, never in the page or invite.
 
-## Recording indicator
-
-Set room metadata to `{"recording": true}` to display the recording indicator and
-lock orientation, flip, lens and zoom. Set it to `false` or omit it to unlock.
-This convention does not detect Egress recordings or enforce access control.
-Other metadata fields are ignored.
-
 ## Token and camera handling
 
 - Treat invite URLs and QR codes as bearer credentials. The app removes the

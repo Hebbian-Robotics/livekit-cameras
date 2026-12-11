@@ -56,8 +56,8 @@ participant identity for each camera.
 
 Treat invite links and QR codes as secrets. Anyone holding one can use its room
 token. Only use a hosted page you trust, or host your own copy. See the
-[browser integration reference](docs/browser-integration.md) for the URL contract,
-token handling and recording indicator.
+[browser integration reference](docs/browser-integration.md) for the URL contract
+and token handling.
 
 ## Room viewer
 

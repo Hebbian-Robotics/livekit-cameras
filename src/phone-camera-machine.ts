@@ -1,27 +1,27 @@
 import { fromCallback, setup } from "xstate";
 
-/** The invoked session adapter owns media resources while the camera is active. */
+export type CameraSessionEvent =
+  | { type: "FAIL" }
+  | { type: "CAPTURED" }
+  | { type: "PREPARED" }
+  | { type: "CONNECTED" }
+  | { type: "PUBLISHED" };
+
+type SessionInput = {
+  start: (send: (event: CameraSessionEvent) => void) => () => void;
+};
+
+/** Each entry into active owns one session, including its pending startup. */
 export const phoneCameraMachine = setup({
   types: {} as {
-    input: { start: () => Promise<void>; stop: () => void };
-    context: { start: () => Promise<void>; stop: () => void };
-    events:
-      | { type: "START" }
-      | { type: "STOP" }
-      | { type: "FAIL" }
-      | { type: "CAPTURED" }
-      | { type: "PREPARED" }
-      | { type: "CONNECTED" }
-      | { type: "PUBLISHED" };
+    input: SessionInput;
+    context: SessionInput;
+    events: { type: "START" } | { type: "STOP" } | CameraSessionEvent;
   },
   actors: {
-    cameraSession: fromCallback<
-      { type: "STOP" },
-      { start: () => Promise<void>; stop: () => void }
-    >(({ input }) => {
-      void input.start();
-      return input.stop;
-    }),
+    cameraSession: fromCallback<{ type: "STOP" }, SessionInput>(
+      ({ input, sendBack }) => input.start(sendBack),
+    ),
   },
 }).createMachine({
   id: "phone-camera",

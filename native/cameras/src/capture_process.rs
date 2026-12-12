@@ -212,17 +212,14 @@ fn capture_to_pipe(
                 let Some(pending_capture) = reader_capture.upgrade() else {
                     return Ok(());
                 };
-                pending_capture.replace(raw_frame)?;
+                pending_capture.publish(Ok(raw_frame))?;
             }
         })();
         if let Err(error) = capture_result
             && let Some(pending_capture) = reader_capture.upgrade()
         {
-            let Ok(mut pending_state) = pending_capture.state.lock() else {
-                return;
-            };
-            *pending_state = PendingCaptureState::Failed(error);
-            pending_capture.ready.notify_one();
+            // The consumer detects a poisoned lock independently.
+            let _ = pending_capture.publish(Err(error));
         }
     });
     let mut next_conversion_at = Instant::now();
@@ -231,19 +228,14 @@ fn capture_to_pipe(
     loop {
         // WHY: Keep draining the camera during the delay, then decode only its newest frame.
         std::thread::sleep(next_conversion_at.saturating_duration_since(Instant::now()));
-        let mut pending_state = pending_capture
-            .state
-            .lock()
-            .map_err(|_| std::io::Error::other("camera capture state lock poisoned"))?;
-        while matches!(*pending_state, PendingCaptureState::Waiting) {
-            let (next_state, _) = pending_capture
-                .ready
-                .wait_timeout(pending_state, SUPERVISOR_CHECK_INTERVAL)
-                .map_err(|_| std::io::Error::other("camera capture state lock poisoned"))?;
-            pending_state = next_state;
-            if capture_thread.is_finished()
-                && matches!(*pending_state, PendingCaptureState::Waiting)
-            {
+        let raw_frame = loop {
+            // Sample before taking the frame so a final reader error cannot be
+            // mistaken for an unexpected exit between the wait and the check.
+            let reader_finished = capture_thread.is_finished();
+            if let Some(frame) = pending_capture.take_latest()? {
+                break frame;
+            }
+            if reader_finished {
                 return Err(CaptureProcessError::Configuration(
                     "camera reader stopped unexpectedly".to_owned(),
                 ));
@@ -251,13 +243,7 @@ fn capture_to_pipe(
             if supervisor_exited(supervisor) {
                 return Ok(());
             }
-        }
-        let raw_frame = match std::mem::take(&mut *pending_state) {
-            PendingCaptureState::Frame(frame) => frame,
-            PendingCaptureState::Failed(error) => return Err(error.into()),
-            PendingCaptureState::Waiting => continue,
         };
-        drop(pending_state);
         next_conversion_at = Instant::now() + conversion_interval;
         let frame = convert(raw_frame, conversion_storage)?;
         // Private capture protocol: packed dimensions, Unix ns, then I420.
@@ -273,30 +259,35 @@ fn capture_to_pipe(
 /// Only the newest unconverted frame is useful to a live subscriber.
 #[derive(Default)]
 struct PendingCapture {
-    state: Mutex<PendingCaptureState>,
+    latest: Mutex<Option<Result<RawCapturedFrame, CameraError>>>,
     ready: Condvar,
 }
 
-#[derive(Default)]
-enum PendingCaptureState {
-    #[default]
-    Waiting,
-    Frame(RawCapturedFrame),
-    Failed(CameraError),
-}
-
 impl PendingCapture {
-    fn replace(&self, frame: RawCapturedFrame) -> std::io::Result<()> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| std::io::Error::other("camera capture state lock poisoned"))?;
-        if !matches!(*state, PendingCaptureState::Failed(_)) {
-            *state = PendingCaptureState::Frame(frame);
+    // A reader failure supersedes a queued frame and must reach the consumer.
+    fn publish(&self, result: Result<RawCapturedFrame, CameraError>) -> std::io::Result<()> {
+        let mut latest = self.latest.lock().map_err(Self::lock_error)?;
+        if matches!(*latest, Some(Err(_))) {
+            return Ok(());
         }
-        drop(state);
+        *latest = Some(result);
+        drop(latest);
         self.ready.notify_one();
         Ok(())
+    }
+
+    /// Return None on timeout so the caller can check the reader and supervisor.
+    fn take_latest(&self) -> Result<Option<RawCapturedFrame>, CaptureProcessError> {
+        let latest = self.latest.lock().map_err(Self::lock_error)?;
+        let (mut latest, _) = self
+            .ready
+            .wait_timeout_while(latest, SUPERVISOR_CHECK_INTERVAL, |slot| slot.is_none())
+            .map_err(Self::lock_error)?;
+        Ok(latest.take().transpose()?)
+    }
+
+    fn lock_error<T>(_: std::sync::PoisonError<T>) -> std::io::Error {
+        std::io::Error::other("camera capture state lock poisoned")
     }
 }
 
@@ -306,19 +297,26 @@ mod tests {
     use nokhwa::utils::{FrameFormat, Resolution};
 
     #[test]
-    fn pending_capture_keeps_only_the_newest_frame() -> Result<(), Box<dyn std::error::Error>> {
+    fn capture_delivers_the_newest_frame_until_the_reader_fails()
+    -> Result<(), Box<dyn std::error::Error>> {
         let pending = PendingCapture::default();
-        for captured_at_unix_ns in [1, 2, 3] {
-            pending.replace(RawCapturedFrame {
-                buffer: nokhwa::Buffer::new(Resolution::new(1, 1), &[0, 0, 0], FrameFormat::RAWRGB),
-                captured_at_unix_ns,
-                capture_wait: Duration::ZERO,
-            })?;
-        }
-        let PendingCaptureState::Frame(frame) = pending.state.into_inner()? else {
-            return Err("missing pending frame".into());
+        let frame = |captured_at_unix_ns| RawCapturedFrame {
+            buffer: nokhwa::Buffer::new(Resolution::new(1, 1), &[0, 0, 0], FrameFormat::RAWRGB),
+            captured_at_unix_ns,
+            capture_wait: Duration::ZERO,
         };
-        assert_eq!(frame.captured_at_unix_ns, 3);
+        pending.publish(Ok(frame(1)))?;
+        pending.publish(Ok(frame(2)))?;
+        let newest = pending.take_latest()?.ok_or("missing pending frame")?;
+        assert_eq!(newest.captured_at_unix_ns, 2);
+
+        pending.publish(Ok(frame(3)))?;
+        pending.publish(Err(CameraError::PermissionDenied))?;
+        pending.publish(Ok(frame(4)))?;
+        assert!(matches!(
+            pending.take_latest(),
+            Err(CaptureProcessError::Camera(CameraError::PermissionDenied))
+        ));
         Ok(())
     }
 }

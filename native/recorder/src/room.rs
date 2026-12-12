@@ -12,27 +12,6 @@ use std::{collections::HashMap, sync::Arc};
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 
-/// A frame's time and whether the publisher supplied it.
-struct FrameTime {
-    nanoseconds: u64,
-    publisher_stamped: bool,
-}
-
-fn frame_time(user_timestamp: Option<u64>, arrival_ns: u64) -> Result<FrameTime, RecorderError> {
-    match user_timestamp.filter(|timestamp| *timestamp != 0) {
-        Some(timestamp) => Ok(FrameTime {
-            nanoseconds: timestamp.checked_mul(1000).ok_or_else(|| {
-                RecorderError::InvalidData("publisher timestamp exceeds nanosecond range".into())
-            })?,
-            publisher_stamped: true,
-        }),
-        None => Ok(FrameTime {
-            nanoseconds: arrival_ns,
-            publisher_stamped: false,
-        }),
-    }
-}
-
 /// Counts where a camera's frame times came from, to expose silent arrival-time fallback.
 #[derive(Default)]
 struct TimestampAudit {
@@ -42,21 +21,30 @@ struct TimestampAudit {
 }
 
 impl TimestampAudit {
-    fn record(&mut self, frame_time: &FrameTime, arrival_ns: u64) {
-        if frame_time.publisher_stamped {
-            self.publisher_stamped += 1;
-            let latency = i128::from(arrival_ns) - i128::from(frame_time.nanoseconds);
-            let latency = i64::try_from(latency).unwrap_or(i64::MAX);
-            self.maximum_latency_nanoseconds = Some(
-                self.maximum_latency_nanoseconds
-                    .map_or(latency, |m| m.max(latency)),
-            );
-        } else {
+    /// Choose the timestamp sent to the encoder and account for its source together.
+    fn timestamp_for_frame(
+        &mut self,
+        publisher_us: Option<u64>,
+        arrival_ns: u64,
+    ) -> Result<u64, RecorderError> {
+        let Some(publisher_us) = publisher_us.filter(|timestamp| *timestamp != 0) else {
             if self.arrival_stamped == 0 {
                 eprintln!("A frame had no publisher timestamp; stamping it on arrival");
             }
             self.arrival_stamped += 1;
-        }
+            return Ok(arrival_ns);
+        };
+        let capture_nanoseconds = publisher_us.checked_mul(1000).ok_or_else(|| {
+            RecorderError::InvalidData("publisher timestamp exceeds nanosecond range".into())
+        })?;
+        self.publisher_stamped += 1;
+        let latency = i128::from(arrival_ns) - i128::from(capture_nanoseconds);
+        let latency = i64::try_from(latency).unwrap_or(i64::MAX);
+        self.maximum_latency_nanoseconds = Some(
+            self.maximum_latency_nanoseconds
+                .map_or(latency, |maximum| maximum.max(latency)),
+        );
+        Ok(capture_nanoseconds)
     }
 
     fn report<'camera>(&self, camera: &'camera str) -> VideoEvent<'camera> {
@@ -190,18 +178,16 @@ async fn record_camera(
             frame = stream.next() => match frame { Some(frame) => frame, None => break Ok(()) },
         };
         let arrival = unix_nanoseconds();
-        let frame_time = match frame_time(
+        let timestamp = match audit.timestamp_for_frame(
             frame
                 .frame_metadata
                 .as_ref()
                 .and_then(|metadata| metadata.user_timestamp),
             arrival,
         ) {
-            Ok(frame_time) => frame_time,
+            Ok(timestamp) => timestamp,
             Err(error) => break Err(error),
         };
-        audit.record(&frame_time, arrival);
-        let timestamp = frame_time.nanoseconds;
         let result = tokio::task::spawn_blocking(move || {
             let result =
                 pack_i420(&frame).and_then(|i420| writer.write(&i420, frame.rotation, timestamp));
@@ -254,7 +240,7 @@ fn pack_i420(frame: &BoxVideoFrame) -> Result<I420Frame, RecorderError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{RecorderError, TimestampAudit, VideoEvent, frame_time};
+    use super::{RecorderError, TimestampAudit, VideoEvent};
 
     #[test]
     fn recording_uses_publisher_time_and_reports_arrival_fallbacks() -> Result<(), RecorderError> {
@@ -265,9 +251,10 @@ mod tests {
             1_700_000_000_123_456,
             1_700_000_000_126_456,
         ] {
-            let publisher = frame_time(Some(published_us), arrival_ns)?;
-            assert_eq!(publisher.nanoseconds, published_us * 1_000);
-            audit.record(&publisher, arrival_ns);
+            assert_eq!(
+                audit.timestamp_for_frame(Some(published_us), arrival_ns)?,
+                published_us * 1_000
+            );
         }
         assert!(matches!(
             audit.report("front"),
@@ -277,10 +264,12 @@ mod tests {
                 ..
             }
         ));
+        assert!(matches!(
+            audit.timestamp_for_frame(Some(u64::MAX), arrival_ns),
+            Err(RecorderError::InvalidData(_))
+        ));
         for missing in [None, Some(0)] {
-            let arrival = frame_time(missing, arrival_ns)?;
-            assert_eq!(arrival.nanoseconds, arrival_ns);
-            audit.record(&arrival, arrival_ns);
+            assert_eq!(audit.timestamp_for_frame(missing, arrival_ns)?, arrival_ns);
         }
         assert!(matches!(
             audit.report("front"),

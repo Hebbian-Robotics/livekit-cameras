@@ -338,72 +338,38 @@ impl Drop for CameraCapture {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Test assertions fail immediately on unexpected outcomes"
-)]
-mod platform_tests {
+mod tests {
     use super::*;
+    use nokhwa::utils::Resolution;
 
     #[test]
-    fn smaller_capture_mode_can_select_a_native_format_over_mjpeg() {
-        use nokhwa::utils::Resolution;
-
+    fn default_capture_prefers_mjpeg_but_explicit_modes_prioritize_size_and_rate() {
         let hd_mjpeg = CameraFormat::new(Resolution::new(1280, 720), FrameFormat::MJPEG, 30);
+        let hd_native = CameraFormat::new(Resolution::new(1280, 720), FrameFormat::YUYV, 15);
         let smaller_30fps = CameraFormat::new(Resolution::new(640, 480), FrameFormat::YUYV, 30);
         let smaller_15fps = CameraFormat::new(Resolution::new(640, 480), FrameFormat::YUYV, 15);
-        let formats = [hd_mjpeg, smaller_30fps, smaller_15fps];
+        let formats = [hd_native, hd_mjpeg, smaller_30fps, smaller_15fps];
 
         assert_eq!(
             select_capture_format(formats, CaptureMode::default()),
             Some(hd_mjpeg)
         );
+        let smaller_mode = CaptureMode {
+            width: 640,
+            height: 480,
+            frames_per_second: 15,
+        };
         assert_eq!(
-            select_capture_format(
-                formats,
-                CaptureMode {
-                    width: 640,
-                    height: 480,
-                    frames_per_second: 15
-                }
-            ),
+            select_capture_format(formats, smaller_mode),
             Some(smaller_15fps)
         );
     }
 
     #[test]
-    fn mjpeg_capture_converts_to_video_and_preserves_receipt_time() -> Result<(), CameraError> {
+    fn mjpeg_with_or_without_huffman_tables_preserves_pixels_and_receipt_time()
+    -> Result<(), CameraError> {
         let jpeg = rgb_to_jpeg(2, 2, &[255, 0, 0].repeat(4))?;
-        let frame = RawCapturedFrame {
-            buffer: nokhwa::Buffer::new(
-                nokhwa::utils::Resolution::new(2, 2),
-                &jpeg,
-                FrameFormat::MJPEG,
-            ),
-            captured_at_unix_ns: 123,
-            capture_wait: Duration::ZERO,
-        };
-        let converted = frame.into_video()?;
-        assert_eq!(converted.captured_at_unix_ns, 123);
-        assert_eq!((converted.i420.width(), converted.i420.height()), (2, 2));
-        assert_eq!(converted.i420.data().len(), 6);
-        assert!(
-            converted
-                .i420
-                .planes()
-                .y
-                .iter()
-                .all(|value| (60..100).contains(value))
-        );
-        assert_eq!(converted.jpeg.len(), 0);
-        Ok(())
-    }
-
-    #[test]
-    fn mjpeg_without_huffman_tables_uses_standard_tables() -> Result<(), CameraError> {
-        let jpeg = rgb_to_jpeg(2, 2, &[255, 0, 0].repeat(4))?;
+        // Strip the DHT segments before the start of scan to simulate abbreviated UVC frames.
         let mut without_tables = jpeg[..2].to_vec();
         let mut offset = 2;
         while jpeg[offset + 1] != 0xda {
@@ -416,31 +382,30 @@ mod platform_tests {
             offset = segment_end;
         }
         without_tables.extend_from_slice(&jpeg[offset..]);
-        let frame = RawCapturedFrame {
-            buffer: nokhwa::Buffer::new(
-                nokhwa::utils::Resolution::new(2, 2),
-                &without_tables,
-                FrameFormat::MJPEG,
-            ),
-            captured_at_unix_ns: 123,
-            capture_wait: Duration::ZERO,
-        };
-        let converted = frame.into_video()?;
-        assert!(
-            converted
-                .i420
-                .planes()
-                .y
-                .iter()
-                .all(|value| (60..100).contains(value))
-        );
+        assert!(without_tables.len() < jpeg.len());
+        for bytes in [jpeg, without_tables] {
+            let frame = RawCapturedFrame {
+                buffer: nokhwa::Buffer::new(Resolution::new(2, 2), &bytes, FrameFormat::MJPEG),
+                captured_at_unix_ns: 123,
+                capture_wait: Duration::ZERO,
+            };
+            let converted = frame.into_video()?;
+            assert_eq!(converted.captured_at_unix_ns, 123);
+            assert_eq!(converted.jpeg.len(), 0);
+            assert_red_video(&converted.i420);
+        }
         Ok(())
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::{CameraError, CameraIndex, exact_avfoundation_index};
+    pub(super) fn assert_red_video(frame: &camera_media::I420Frame) {
+        // Limited-range BT.601 red, allowing for lossy JPEG encoding.
+        assert_eq!((frame.width(), frame.height()), (2, 2));
+        assert_eq!(frame.data().len(), 6);
+        let planes = frame.planes();
+        assert!(planes.y.iter().all(|sample| sample.abs_diff(81) <= 2));
+        assert!(planes.u[0].abs_diff(90) <= 2);
+        assert!(planes.v[0].abs_diff(240) <= 2);
+    }
 
     #[test]
     fn avfoundation_open_keeps_the_unique_id_when_other_cameras_come_first()

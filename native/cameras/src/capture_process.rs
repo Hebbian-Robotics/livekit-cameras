@@ -188,7 +188,7 @@ fn capture_to_pipe(
 ) -> Result<(), CaptureProcessError> {
     // Drain the native backend on its own thread. Some backends queue frames
     // without a bound; conversion or a slow pipe must not build up old images.
-    let pending_capture = Arc::new(PendingCapture::<RawCapturedFrame>::default());
+    let pending_capture = Arc::new(PendingCapture::default());
     let reader_capture = Arc::downgrade(&pending_capture);
     let device = device.clone();
     let capture_thread = std::thread::spawn(move || {
@@ -271,68 +271,54 @@ fn capture_to_pipe(
 }
 
 /// Only the newest unconverted frame is useful to a live subscriber.
-struct PendingCapture<Frame> {
-    state: Mutex<PendingCaptureState<Frame>>,
+#[derive(Default)]
+struct PendingCapture {
+    state: Mutex<PendingCaptureState>,
     ready: Condvar,
 }
 
 #[derive(Default)]
-enum PendingCaptureState<Frame> {
+enum PendingCaptureState {
     #[default]
     Waiting,
-    Frame(Frame),
+    Frame(RawCapturedFrame),
     Failed(CameraError),
 }
 
-impl<Frame> PendingCaptureState<Frame> {
-    fn receive_frame(&mut self, frame: Frame) {
-        // Reader failure is terminal, even if a previously queued frame was present.
-        if !matches!(self, Self::Failed(_)) {
-            *self = Self::Frame(frame);
-        }
-    }
-}
-
-impl<Frame> Default for PendingCapture<Frame> {
-    fn default() -> Self {
-        Self {
-            state: Mutex::new(PendingCaptureState::Waiting),
-            ready: Condvar::new(),
-        }
-    }
-}
-
-impl<Frame> PendingCapture<Frame> {
-    fn replace(&self, frame: Frame) -> std::io::Result<()> {
-        self.state
+impl PendingCapture {
+    fn replace(&self, frame: RawCapturedFrame) -> std::io::Result<()> {
+        let mut state = self
+            .state
             .lock()
-            .map_err(|_| std::io::Error::other("camera capture state lock poisoned"))?
-            .receive_frame(frame);
+            .map_err(|_| std::io::Error::other("camera capture state lock poisoned"))?;
+        if !matches!(*state, PendingCaptureState::Failed(_)) {
+            *state = PendingCaptureState::Frame(frame);
+        }
+        drop(state);
         self.ready.notify_one();
         Ok(())
     }
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Test assertions fail immediately on unexpected outcomes"
-)]
 mod tests {
     use super::*;
+    use nokhwa::utils::{FrameFormat, Resolution};
 
     #[test]
-    fn slow_conversion_resumes_with_the_newest_capture() {
-        let mut pending_frame = PendingCaptureState::Waiting;
-        for frame in [1, 2, 3] {
-            pending_frame.receive_frame(frame);
+    fn pending_capture_keeps_only_the_newest_frame() -> Result<(), Box<dyn std::error::Error>> {
+        let pending = PendingCapture::default();
+        for captured_at_unix_ns in [1, 2, 3] {
+            pending.replace(RawCapturedFrame {
+                buffer: nokhwa::Buffer::new(Resolution::new(1, 1), &[0, 0, 0], FrameFormat::RAWRGB),
+                captured_at_unix_ns,
+                capture_wait: Duration::ZERO,
+            })?;
         }
-        assert!(matches!(
-            std::mem::take(&mut pending_frame),
-            PendingCaptureState::Frame(3)
-        ));
-        assert!(matches!(pending_frame, PendingCaptureState::Waiting));
+        let PendingCaptureState::Frame(frame) = pending.state.into_inner()? else {
+            return Err("missing pending frame".into());
+        };
+        assert_eq!(frame.captured_at_unix_ns, 3);
+        Ok(())
     }
 }

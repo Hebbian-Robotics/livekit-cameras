@@ -53,13 +53,6 @@ mod tests {
     use std::num::NonZeroU32;
 
     #[test]
-    fn camera_configuration_rejects_invalid_names_and_empty_devices() {
-        assert!(CameraConfiguration::new("front".into(), "/dev/video0".into()).is_ok());
-        assert!(CameraConfiguration::new("../front".into(), "0".into()).is_err());
-        assert!(CameraConfiguration::new("front".into(), String::new()).is_err());
-    }
-
-    #[test]
     fn capture_preference_and_stream_limit_have_independent_defaults() {
         for (capture_rate, stream_rate, expected) in [
             (None, None, (15, 15)),
@@ -85,22 +78,28 @@ mod tests {
     }
 
     #[test]
-    fn resolved_devices_stop_but_persistent_selectors_retry() {
-        assert_eq!(
-            CameraDevice::AvFoundationId(1).reopen_policy(),
-            ReopenPolicy::Stop
-        );
-        for device in ["0", "12", "0002", "99999999999999999999"] {
-            assert_eq!(ReopenPolicy::for_device(device), ReopenPolicy::Stop);
+    fn camera_configuration_validates_selectors_and_preserves_reopen_policy()
+    -> Result<(), PublisherError> {
+        assert!(CameraConfiguration::new("../front".into(), "0".into()).is_err());
+        assert!(CameraConfiguration::new("front".into(), String::new()).is_err());
+
+        let camera =
+            CameraConfiguration::for_device("front".into(), CameraDevice::AvFoundationId(1))?;
+        assert_eq!(camera.device().reopen_policy(), ReopenPolicy::Stop);
+        for selector in ["0", "12", "0002", "99999999999999999999"] {
+            let camera = CameraConfiguration::new("front".into(), selector.into())?;
+            assert_eq!(camera.device().reopen_policy(), ReopenPolicy::Stop);
         }
-        for device in [
+        for selector in [
             "/dev/video0",
             "/run/cameras/cam_chest",
             "/dev/v4l/by-id/usb-camera",
             "0x123macos",
         ] {
-            assert_eq!(ReopenPolicy::for_device(device), ReopenPolicy::Retry);
+            let camera = CameraConfiguration::new("front".into(), selector.into())?;
+            assert_eq!(camera.device().reopen_policy(), ReopenPolicy::Retry);
         }
+        Ok(())
     }
 }
 

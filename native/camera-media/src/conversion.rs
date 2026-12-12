@@ -85,20 +85,9 @@ pub fn rgb_to_jpeg(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, Media
     Ok(jpeg)
 }
 
-#[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Test assertions fail immediately on unexpected outcomes"
-)]
+#[cfg(all(test, any(feature = "jpeg", feature = "rgb-to-i420")))]
 mod tests {
-    #[cfg(feature = "jpeg")]
-    use super::rgb_to_jpeg;
-    #[cfg(feature = "rgb-to-i420")]
-    use super::{rgb_to_i420, rgb_to_i420_reusing};
-    #[cfg(any(feature = "jpeg", feature = "rgb-to-i420"))]
-    use crate::MediaError;
+    use super::*;
 
     #[cfg(feature = "rgb-to-i420")]
     fn assert_samples_close(actual: &[u8], expected: &[u8]) {
@@ -115,21 +104,13 @@ mod tests {
     #[test]
     fn primary_colour_blocks_have_bt601_planes() -> Result<(), MediaError> {
         // Four uniform 2x2 blocks: red, green, blue, white. Plane ordering matters.
-        let mut rgb = Vec::new();
-        for _ in 0..2 {
-            for colour in [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]] {
-                rgb.extend_from_slice(&colour);
-                rgb.extend_from_slice(&colour);
-            }
+        let mut row = Vec::new();
+        for colour in [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]] {
+            row.extend(colour.repeat(2));
         }
-        let converted = rgb_to_i420(8, 2, &rgb)?;
-        assert_samples_close(
-            converted.planes().y,
-            &[
-                81, 81, 145, 145, 41, 41, 235, 235, 81, 81, 145, 145, 41, 41, 235, 235,
-            ],
-        );
+        let converted = rgb_to_i420(8, 2, &row.repeat(2))?;
         let planes = converted.planes();
+        assert_samples_close(planes.y, &[81, 81, 145, 145, 41, 41, 235, 235].repeat(2));
         assert_samples_close(planes.u, &[90, 54, 240, 128]);
         assert_samples_close(planes.v, &[240, 34, 110, 128]);
         Ok(())

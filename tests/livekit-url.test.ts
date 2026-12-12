@@ -1,24 +1,29 @@
+import { UnsecuredJWT } from "jose";
 import { expect, test } from "vitest";
-import { liveKitServerUrl } from "../src/livekit-url.js";
+import { readRoomSettings } from "../src/room-connection.js";
 
-test("allows secure server URLs and loopback development servers", () => {
-  for (const address of [
-    "wss://example.livekit.cloud",
-    "ws://127.0.0.1:7880",
-    "ws://localhost:7880",
-    "ws://[::1]:7880",
-  ]) {
-    expect(liveKitServerUrl(address)).toBeInstanceOf(URL);
+const connectionToken = new UnsecuredJWT({ sub: "camera" }).encode();
+
+test("room setup preserves secure and loopback server addresses", () => {
+  for (const [address, expectedUrl] of [
+    ["wss://example.livekit.cloud", "wss://example.livekit.cloud/"],
+    ["ws://127.0.0.1:7880", "ws://127.0.0.1:7880/"],
+    ["ws://localhost:7880/camera", "ws://localhost:7880/camera"],
+    ["ws://[::1]:7880", "ws://[::1]:7880/"],
+  ] as const) {
+    expect(readRoomSettings(address, connectionToken).serverUrl).toBe(
+      expectedUrl,
+    );
   }
 });
 
-test("rejects insecure connections to remote hosts", () => {
+test("room setup rejects remote ws, unsupported schemes and malformed URLs", () => {
   for (const address of [
     "ws://example.com",
     "ws://localhost.example.com",
     "http://127.0.0.1:7880",
     "invalid",
   ]) {
-    expect(() => liveKitServerUrl(address)).toThrow();
+    expect(() => readRoomSettings(address, connectionToken)).toThrow();
   }
 });

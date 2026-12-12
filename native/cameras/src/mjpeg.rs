@@ -218,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_capture_normalizes_luma_and_averages_vertical_chroma()
+    fn decoder_normalizes_422_then_falls_back_for_unsupported_frames()
     -> Result<(), Box<dyn std::error::Error>> {
         let Ok(mut decoder) = Decoder::open() else {
             // Native CI installs TurboJPEG. Local builds also support its absence.
@@ -243,24 +243,12 @@ mod tests {
         }
         assert!(planes.u.iter().all(|&sample| (126..=130).contains(&sample)));
         assert!(planes.v.iter().all(|&sample| (126..=130).contains(&sample)));
-        assert_eq!(converted.jpeg, [] as [u8; 0]);
-        Ok(())
-    }
+        assert_eq!(converted.jpeg.len(), 0);
 
-    #[test]
-    fn unsupported_sampling_uses_the_existing_rgb_conversion()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let Ok(mut decoder) = Decoder::open() else {
-            assert!(
-                std::env::var_os("CI").is_none(),
-                "install libturbojpeg.so.0"
-            );
-            return Ok(());
-        };
+        // The next frame uses 4:4:4 sampling and reuses the previous output storage.
         let jpeg = camera_media::rgb_to_jpeg(2, 2, &[255, 0, 0].repeat(4))?;
-        let baseline = frame(&jpeg, 2, 2).into_video()?;
-        let candidate = decoder.convert(frame(&jpeg, 2, 2), Vec::new())?;
-        assert_eq!(candidate.i420.data(), baseline.i420.data());
+        let fallback = decoder.convert(frame(&jpeg, 2, 2), converted.i420.into_data())?;
+        crate::tests::assert_red_video(&fallback.i420);
         assert!(matches!(
             decoder.convert(frame(SYNTHETIC_JPEG, 20, 10), Vec::new()),
             Err(CameraError::Media(camera_media::MediaError::InvalidFrame))

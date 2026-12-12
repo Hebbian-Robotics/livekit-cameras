@@ -79,7 +79,7 @@ impl CaptureWorker {
         let stop = stop_requested.clone();
         let task = tokio::spawn(async move {
             let _finished_guard = finished_guard;
-            supervise_capture(&mut child, output, frame_sender, stop, FRAME_TIMEOUT).await
+            supervise_capture(&mut child, output, frame_sender, stop).await
         });
         Ok(Self {
             frames,
@@ -150,11 +150,10 @@ async fn supervise_capture(
     mut output: ChildStdout,
     frame_sender: watch::Sender<Option<Arc<CapturedI420Frame>>>,
     stop: CancellationToken,
-    frame_timeout: Duration,
 ) -> Result<(), PublisherError> {
     let capture_result = tokio::select! {
         biased;
-        result = read_frames(&mut output, &frame_sender, frame_timeout) => Some(result),
+        result = read_frames(&mut output, &frame_sender) => Some(result),
         () = stop.cancelled() => None,
     };
     let pipe_closed = match &capture_result {
@@ -188,7 +187,6 @@ async fn supervise_capture(
 async fn read_frames(
     mut output: impl AsyncRead + Unpin,
     frame_sender: &watch::Sender<Option<Arc<CapturedI420Frame>>>,
-    frame_timeout: Duration,
 ) -> Result<(), PublisherError> {
     tokio::time::timeout(
         FIRST_FRAME_TIMEOUT,
@@ -204,7 +202,7 @@ async fn read_frames(
         let frame = tokio::time::timeout(deadline, read_frame(&mut output))
             .await
             .map_err(|_| PublisherError::CaptureTimeout(deadline))??;
-        deadline = frame_timeout;
+        deadline = FRAME_TIMEOUT;
         let Some(frame) = frame else {
             return Ok(());
         };
@@ -250,39 +248,45 @@ async fn read_frame(
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Test assertions fail immediately on unexpected outcomes"
-)]
 mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
+
+    async fn write_first_frame(
+        writer: &mut (impl tokio::io::AsyncWrite + Unpin),
+        captured_at_unix_ns: u128,
+    ) -> std::io::Result<()> {
+        writer.write_u8(CAPTURE_READY).await?;
+        writer.write_u32_le(1).await?; // Width
+        writer.write_u32_le(1).await?; // Height
+        writer.write_u128_le(captured_at_unix_ns).await?;
+        writer.write_all(&[16, 128, 128]).await
+    }
+
+    #[cfg(unix)]
+    fn capture_child(
+        script: &str,
+    ) -> Result<(Child, tokio::process::ChildStdin, ChildStdout), Box<dyn std::error::Error>> {
+        let mut child = Command::new("sh")
+            .args(["-c", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let input = child.stdin.take().ok_or("missing child stdin")?;
+        let output = child.stdout.take().ok_or("missing child stdout")?;
+        Ok((child, input, output))
+    }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn capture_initialization_failure_reports_the_child_exit_status()
     -> Result<(), Box<dyn std::error::Error>> {
-        let mut child = Command::new("sh")
-            .args(["-c", "cat; exec 1>&-; sleep 0.05; exit 23"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
-        let mut input = child.stdin.take().ok_or("missing child stdin")?;
-        input.write_all(&[CAPTURE_INITIALIZING]).await?;
+        let (mut child, mut input, output) = capture_child("cat; exec 1>&-; sleep 0.05; exit 23")?;
+        input.write_u8(CAPTURE_INITIALIZING).await?;
         drop(input);
-        let output = child.stdout.take().ok_or("missing child stdout")?;
         let (sender, _receiver) = watch::channel(None);
-        let result = supervise_capture(
-            &mut child,
-            output,
-            sender,
-            CancellationToken::new(),
-            FRAME_TIMEOUT,
-        )
-        .await;
+        let result = supervise_capture(&mut child, output, sender, CancellationToken::new()).await;
         assert!(
             matches!(result, Err(PublisherError::CaptureProcess(status)) if status.code() == Some(23))
         );
@@ -294,19 +298,13 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let (mut writer, reader) = tokio::io::duplex(64);
         let (sender, receiver) = watch::channel(None);
-        let mut frame_bytes = vec![CAPTURE_READY];
-        frame_bytes.extend(1_u32.to_le_bytes()); // Width
-        frame_bytes.extend(1_u32.to_le_bytes()); // Height
-        frame_bytes.extend(5_u128.to_le_bytes()); // Capture timestamp
-        frame_bytes.extend([16, 128, 128]); // I420 planes
         let send = async {
-            writer.write_all(&[CAPTURE_INITIALIZING]).await?;
+            writer.write_u8(CAPTURE_INITIALIZING).await?;
             tokio::time::sleep(FIRST_FRAME_TIMEOUT * 2).await;
-            writer.write_all(&frame_bytes).await?;
+            write_first_frame(&mut writer, 5).await?;
             writer.shutdown().await
         };
-        let (result, write_result) =
-            tokio::join!(read_frames(reader, &sender, FRAME_TIMEOUT), send);
+        let (result, write_result) = tokio::join!(read_frames(reader, &sender), send);
         result?;
         write_result?;
         assert_eq!(
@@ -325,47 +323,32 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         // One 1x1 I420 frame followed by the header of a second frame. The child
         // keeps stdout open, like a camera blocked reading from its device.
-        let mut child = Command::new("sh")
-            .args(["-c", "cat; exec sleep 30"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
-        let mut input = child.stdin.take().ok_or("missing child stdin")?;
-        let mut frames_with_partial_header = vec![CAPTURE_INITIALIZING, CAPTURE_READY];
-        frames_with_partial_header.extend(1_u32.to_le_bytes()); // Width
-        frames_with_partial_header.extend(1_u32.to_le_bytes()); // Height
-        frames_with_partial_header.extend(1_u128.to_le_bytes()); // Capture timestamp
-        frames_with_partial_header.extend([16, 128, 128]); // I420 planes
-        frames_with_partial_header.extend(1_u32.to_le_bytes()); // Next frame's width
-        input.write_all(&frames_with_partial_header).await?;
+        let (mut child, mut input, output) = capture_child("cat; exec sleep 30")?;
+        input.write_u8(CAPTURE_INITIALIZING).await?;
+        write_first_frame(&mut input, 1).await?;
+        input.write_u32_le(1).await?; // Next frame's width
         drop(input);
-        let output = child.stdout.take().ok_or("missing child stdout")?;
         let (sender, mut frames) = watch::channel(None);
-        let frame_timeout = Duration::from_millis(300);
-        let capture = supervise_capture(
-            &mut child,
-            output,
-            sender,
-            CancellationToken::new(),
-            frame_timeout,
-        );
+        let capture = supervise_capture(&mut child, output, sender, CancellationToken::new());
         let observe_frame = async {
             frames.changed().await?;
-            Ok::<_, watch::error::RecvError>(
-                frames
-                    .borrow_and_update()
-                    .as_ref()
-                    .map(|frame| frame.captured_at_unix_ns),
-            )
+            let timestamp = frames
+                .borrow_and_update()
+                .as_ref()
+                .map(|frame| frame.captured_at_unix_ns);
+            // Keep real time for child startup and reaping. Skip only the stall.
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(5)).await;
+            tokio::time::resume();
+            Ok::<_, watch::error::RecvError>(timestamp)
         };
-        let (result, timestamp) = tokio::time::timeout(Duration::from_secs(5), async {
+        let (result, timestamp) = tokio::time::timeout(Duration::from_secs(10), async {
             tokio::join!(capture, observe_frame)
         })
         .await?;
         assert_eq!(timestamp?, Some(1));
         assert!(
-            matches!(result, Err(PublisherError::CaptureTimeout(timeout)) if timeout == frame_timeout)
+            matches!(result, Err(PublisherError::CaptureTimeout(timeout)) if timeout == Duration::from_secs(5))
         );
         assert!(child.try_wait()?.is_some());
         assert!(frames.borrow().is_none());

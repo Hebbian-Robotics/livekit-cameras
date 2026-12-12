@@ -42,19 +42,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retries_at_once_then_doubles_up_to_the_cap() {
-        let mut backoff = Backoff::new(Duration::from_secs(1));
-        let delays: Vec<_> = (0..6)
-            .map(|_| backoff.next_delay(Duration::ZERO).as_millis())
-            .collect();
-        assert_eq!(delays, [0, 100, 200, 400, 800, 1000]);
-    }
-
-    #[test]
-    fn a_long_attempt_starts_over() {
-        let mut backoff = Backoff::new(Duration::from_secs(1));
-        backoff.next_delay(Duration::ZERO);
-        backoff.next_delay(Duration::ZERO);
+    fn retries_double_until_capped_and_reset_after_a_long_attempt() {
+        let cap = Duration::from_secs(1);
+        let mut backoff = Backoff::new(cap);
+        for milliseconds in [0, 100, 200, 400, 800, 1000] {
+            assert_eq!(
+                backoff.next_delay(Duration::ZERO),
+                Duration::from_millis(milliseconds)
+            );
+        }
+        assert_eq!(backoff.next_delay(cap), Duration::ZERO);
+        assert_eq!(
+            backoff.next_delay(Duration::ZERO),
+            Duration::from_millis(100)
+        );
         assert_eq!(backoff.next_delay(Duration::from_secs(5)), Duration::ZERO);
     }
 }

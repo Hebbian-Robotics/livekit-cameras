@@ -59,14 +59,14 @@ impl TimestampAudit {
         }
     }
 
-    fn report(&self, camera: &str, archive: &dyn VideoOutput) -> Result<(), RecorderError> {
-        archive.event(VideoEvent::TimestampSources {
+    fn report<'camera>(&self, camera: &'camera str) -> VideoEvent<'camera> {
+        VideoEvent::TimestampSources {
             camera,
             publisher_stamped: self.publisher_stamped,
             arrival_stamped: self.arrival_stamped,
             maximum_latency_nanoseconds: self.maximum_latency_nanoseconds.unwrap_or(0),
             timestamp: unix_nanoseconds(),
-        })
+        }
     }
 }
 
@@ -215,7 +215,7 @@ async fn record_camera(
     };
     stream.close();
     let finish_result = tokio::task::spawn_blocking(move || writer.finish()).await?;
-    let audit_result = audit.report(&camera, archive.as_ref());
+    let audit_result = archive.event(audit.report(&camera));
     result?;
     finish_result?;
     audit_result
@@ -253,36 +253,45 @@ fn pack_i420(frame: &BoxVideoFrame) -> Result<I420Frame, RecorderError> {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Test assertions fail immediately on unexpected outcomes"
-)]
 mod tests {
-    use super::{TimestampAudit, frame_time};
+    use super::{RecorderError, TimestampAudit, VideoEvent, frame_time};
 
     #[test]
-    fn audit_separates_publisher_and_arrival_stamped_frames() {
+    fn recording_uses_publisher_time_and_reports_arrival_fallbacks() -> Result<(), RecorderError> {
         let mut audit = TimestampAudit::default();
-        let stamped = frame_time(Some(1_000), 5_000_000).unwrap();
-        audit.record(&stamped, 5_000_000);
-        audit.record(&frame_time(Some(2_000), 3_000_000).unwrap(), 3_000_000);
-        audit.record(&frame_time(None, 9).unwrap(), 9);
-        assert_eq!(audit.publisher_stamped, 2);
-        assert_eq!(audit.arrival_stamped, 1);
-        assert_eq!(audit.maximum_latency_nanoseconds, Some(4_000_000));
-    }
-
-    #[test]
-    fn uses_nonzero_publisher_timestamp_or_arrival_time() {
-        let publisher = frame_time(Some(1_700_000_000_123_456), 42).unwrap();
-        assert_eq!(publisher.nanoseconds, 1_700_000_000_123_456_000);
-        assert!(publisher.publisher_stamped);
-        for missing in [None, Some(0)] {
-            let arrival = frame_time(missing, 42).unwrap();
-            assert_eq!(arrival.nanoseconds, 42);
-            assert!(!arrival.publisher_stamped);
+        let arrival_ns = 1_700_000_000_127_456_000;
+        for published_us in [
+            1_700_000_000_125_456,
+            1_700_000_000_123_456,
+            1_700_000_000_126_456,
+        ] {
+            let publisher = frame_time(Some(published_us), arrival_ns)?;
+            assert_eq!(publisher.nanoseconds, published_us * 1_000);
+            audit.record(&publisher, arrival_ns);
         }
+        assert!(matches!(
+            audit.report("front"),
+            VideoEvent::TimestampSources {
+                publisher_stamped: 3,
+                arrival_stamped: 0,
+                ..
+            }
+        ));
+        for missing in [None, Some(0)] {
+            let arrival = frame_time(missing, arrival_ns)?;
+            assert_eq!(arrival.nanoseconds, arrival_ns);
+            audit.record(&arrival, arrival_ns);
+        }
+        assert!(matches!(
+            audit.report("front"),
+            VideoEvent::TimestampSources {
+                camera: "front",
+                publisher_stamped: 3,
+                arrival_stamped: 2,
+                maximum_latency_nanoseconds: 4_000_000,
+                ..
+            }
+        ));
+        Ok(())
     }
 }

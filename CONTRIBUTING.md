@@ -27,7 +27,7 @@ The camera UI uses shadcn/ui with Base UI and Tailwind CSS. Components live in
 
 ## Native Rust
 
-Install Rust 1.100.1+. Linux builds need GLib/libclang headers and clang 21 or newer:
+Install Rust 1.95+. Linux builds need GLib/libclang headers and clang 21 or newer:
 
 ```sh
 sudo apt-get install libglib2.0-dev libclang-21-dev clang-21

@@ -32,7 +32,7 @@ jobs:
       browser: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || steps.filter.outputs.browser == 'true' }}
       docs: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.docs == 'true' }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -151,15 +151,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install pinned Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --no-self-update
       - name: Install dependency check tools
-        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: cargo-machete@0.9.2,cargo-deny@0.20.2
+          tool: cargo-machete@0.10.1,cargo-deny@0.22.3
           fallback: none
       - name: Check Rust formatting
         run: cargo fmt --all --check
@@ -189,7 +189,7 @@ jobs:
     env:
       LINUX_NATIVE_PACKAGES: clang-21 libclang-21-dev libglib2.0-dev${{ needs.changes.outputs.recorder-tests == 'true' && ' ffmpeg' || '' }}${{ (needs.changes.outputs.native-packages == '--workspace' || contains(needs.changes.outputs.native-packages, '-p cameras')) && ' libturbojpeg' || '' }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install pinned Rust toolchain
@@ -315,7 +315,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check documentation links
@@ -325,7 +325,7 @@ jobs:
           output: ${{ runner.temp }}/documentation-links.md
           args: --offline --include-fragments=anchor-only README.md CONTRIBUTING.md docs/*.md native/*/README.md
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -343,7 +343,7 @@ jobs:
       - name: Typecheck and build browser app
         if: needs.changes.outputs.browser == 'true'
         run: pnpm build
-      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: needs.changes.outputs.browser == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           retention-days: 7
@@ -377,7 +377,7 @@ jobs:
           fi
       - id: deploy
         if: steps.current.outputs.current == 'true'
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   ci-gate:
     name: CI gate

@@ -49,7 +49,14 @@ pub async fn run_process_from(
 ) -> Result<(), PublisherError> {
     #[cfg(feature = "self-update")]
     let arguments = {
-        let cli = Arguments::command();
+        let arguments: Vec<_> = arguments.into_iter().collect();
+        let mut cli = Arguments::command();
+        if arguments
+            .get(1)
+            .is_some_and(|argument| argument == "update")
+        {
+            cli = cli.mut_args(|argument| argument.env(clap::builder::Resettable::Reset));
+        }
         let mut matches = crate::update::Command::augment_subcommands(cli)
             .subcommand_negates_reqs(true)
             .args_conflicts_with_subcommands(true)

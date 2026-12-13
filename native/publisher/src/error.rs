@@ -11,6 +11,9 @@ pub enum PublisherError {
     Configuration(String),
     #[error("system operation: {0}")]
     Io(#[from] std::io::Error),
+    #[cfg(feature = "self-update")]
+    #[error("update: {0}")]
+    Update(String),
     #[error("camera subprocess exited with {0}")]
     CaptureProcess(std::process::ExitStatus),
     #[error("No local camera frame received for {0:?}")]

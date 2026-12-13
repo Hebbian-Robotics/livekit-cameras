@@ -27,16 +27,28 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends clang-21 libclang-21-dev libglib2.0-dev
       - name: Build and smoke test the publisher
+        env:
+          HEBBIAN_PUBLIC_CLI_RELEASE: "1"
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          cargo build --locked --release -p livekit-camera-publisher
-          target/release/livekit-camera-publisher --help
+          cargo build --locked --release -p livekit-camera-publisher --features self-update
+          publisher=target/release/livekit-camera-publisher
+          "$publisher" --help
+          "$publisher" update --help
+          if [ -n "$RELEASE_TAG" ]; then
+            publisher_version=$("$publisher" --version)
+            test "v${publisher_version#livekit-camera-publisher }" = "$RELEASE_TAG"
+          fi
           mkdir -p dist
           tar -C target/release -czf dist/livekit-camera-publisher-linux-arm64.tar.gz livekit-camera-publisher
+          (cd dist && sha256sum livekit-camera-publisher-linux-arm64.tar.gz > livekit-camera-publisher-linux-arm64.tar.gz.sha256)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           retention-days: 7
           name: livekit-camera-publisher-linux-arm64
-          path: dist/livekit-camera-publisher-linux-arm64.tar.gz
+          path: |
+            dist/livekit-camera-publisher-linux-arm64.tar.gz
+            dist/livekit-camera-publisher-linux-arm64.tar.gz.sha256
           if-no-files-found: error
   release:
     if: github.event_name == 'release'
@@ -52,4 +64,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" livekit-camera-publisher-linux-arm64.tar.gz
+        run: gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" livekit-camera-publisher-linux-arm64.tar.gz livekit-camera-publisher-linux-arm64.tar.gz.sha256

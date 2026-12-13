@@ -89,7 +89,16 @@ for the underlying model.
 The Rust publisher accepts a pre-issued camera-publishing token. Linux ARM64
 release builds are attached to the [GitHub releases](https://github.com/Hebbian-Robotics/livekit-cameras/releases).
 For a non-release test, run the Linux ARM64 publisher workflow manually and
-download its artifact. To build and run from source:
+download its artifact.
+
+For a standalone Linux ARM64 release binary, run `livekit-camera-publisher update --check`
+to check immediately or `livekit-camera-publisher update` to install the latest
+public release. Updates verify the archive's SHA-256 digest before replacing the
+executable. Interactive runs check at most once per day after a successful lookup.
+Set `HEBBIAN_NO_UPDATE_CHECK=1` to disable automatic checks. Update a RUA-managed
+publisher through the RUA deployment that installed it.
+
+To build and run from source:
 
 ```sh
 export LIVEKIT_URL='wss://your-project.livekit.cloud'

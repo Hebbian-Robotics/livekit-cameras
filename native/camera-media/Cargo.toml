@@ -2,7 +2,7 @@
 name = "camera-media"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.98"
 license = "MIT"
 publish = false
 description = "Camera frame types, name validation and color conversion without capture or transport dependencies"

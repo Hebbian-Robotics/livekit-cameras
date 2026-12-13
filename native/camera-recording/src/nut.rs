@@ -42,7 +42,7 @@ fn invalid(message: &str) -> io::Error {
 }
 
 fn push_variable(bytes: &mut Vec<u8>, value: u64) {
-    let groups = (64 - value.leading_zeros()).max(1).div_ceil(7);
+    let groups = value.bit_width().max(1).div_ceil(7);
     for group in (0..groups).rev() {
         let continuation = if group == 0 { 0 } else { 0x80 };
         bytes.push(continuation | ((value >> (7 * group)) & 0x7f) as u8);

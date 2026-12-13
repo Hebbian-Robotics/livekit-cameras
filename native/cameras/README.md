@@ -19,7 +19,7 @@ Native indices, Linux `/dev/videoN` paths and stable symlinks (including
 are supported.
 The capture tool does not support URLs or video files.
 
-Capture uses nokhwa **=0.10.10**. V4L2 on Linux, AVFoundation on macOS and Media Foundation
+Capture uses nokhwa **=0.10.11**. V4L2 on Linux, AVFoundation on macOS and Media Foundation
 on Windows are enabled. Windows camera capture requires validation on Windows hardware.
 On Linux, both the embedded capture subprocess and the standalone
 `livekit-camera-capture` helper try to decode even-sized 4:2:2 YCbCr MJPEG

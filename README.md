@@ -39,7 +39,7 @@ visible in those modes. Camera selection and zoom depend on the device. Camera c
 
 ### Create an invite
 
-Install Node.js 24 and pnpm, then run `pnpm install --frozen-lockfile`.
+Install Node.js 26 and pnpm, then run `pnpm install --frozen-lockfile`.
 On a trusted computer or backend, set:
 
 ```sh

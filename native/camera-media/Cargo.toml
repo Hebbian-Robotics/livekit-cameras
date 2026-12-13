@@ -2,7 +2,7 @@
 name = "camera-media"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.100.1"
 license = "MIT"
 publish = false
 description = "Camera frame types, name validation and color conversion without capture or transport dependencies"
@@ -20,7 +20,7 @@ rgb-to-i420 = ["dep:yuv"]
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg"], optional = true }
 thiserror = "2"
-yuv = { version = "0.8.20", optional = true }
+yuv = { version = "0.8.22", optional = true }
 
 [lints]
 workspace = true

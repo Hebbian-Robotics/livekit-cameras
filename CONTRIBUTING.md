@@ -6,7 +6,7 @@ other people's video out of issues, pull requests and commits.
 
 ## Browser TypeScript
 
-Install Node.js 24 and pnpm, then run:
+Install Node.js 26 and pnpm, then run:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -27,7 +27,7 @@ The camera UI uses shadcn/ui with Base UI and Tailwind CSS. Components live in
 
 ## Native Rust
 
-Install Rust 1.92+. Linux builds need GLib/libclang headers and clang 21 or newer:
+Install Rust 1.100.1+. Linux builds need GLib/libclang headers and clang 21 or newer:
 
 ```sh
 sudo apt-get install libglib2.0-dev libclang-21-dev clang-21
@@ -38,8 +38,8 @@ If your distribution does not provide clang 21, use LLVM's
 the `ffmpeg` command with `libx264` available.
 
 ```sh
-cargo install cargo-machete --version 0.9.2 --locked
-cargo install cargo-deny --version 0.20.2 --locked
+cargo install cargo-machete --version 0.10.1 --locked
+cargo install cargo-deny --version 0.22.3 --locked
 cargo machete --with-metadata --skip-target-dir
 cargo deny --manifest-path native/cameras/Cargo.toml --config native/cameras/deny.toml --all-features --exclude-dev --locked check bans
 cargo deny --manifest-path native/camera-media/Cargo.toml --config native/camera-media/deny.toml --all-features --exclude-dev --locked check bans

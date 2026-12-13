@@ -4,10 +4,12 @@ use std::ffi::OsString;
 
 use crate::{config::CameraConfiguration, error::PublisherError, publisher};
 use clap::Parser;
+#[cfg(feature = "self-update")]
+use clap::{CommandFactory, FromArgMatches, Subcommand};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Parser)]
-#[command(about = "Publish a local camera to one or more LiveKit rooms")]
+#[command(version, about = "Publish a local camera to one or more LiveKit rooms")]
 struct Arguments {
     /// `LiveKit` server URL.
     #[arg(long, env = "LIVEKIT_URL")]
@@ -45,9 +47,27 @@ struct Arguments {
 pub async fn run_process_from(
     arguments: impl IntoIterator<Item = OsString>,
 ) -> Result<(), PublisherError> {
+    #[cfg(feature = "self-update")]
+    let arguments = {
+        let cli = Arguments::command();
+        let mut matches = crate::update::Command::augment_subcommands(cli)
+            .subcommand_negates_reqs(true)
+            .args_conflicts_with_subcommands(true)
+            .get_matches_from(arguments);
+        if matches.subcommand().is_some() {
+            let command = crate::update::Command::from_arg_matches(&matches)
+                .unwrap_or_else(|error| error.exit());
+            let crate::update::Command::Update { check } = command;
+            return crate::update::run(check);
+        }
+        Arguments::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit())
+    };
+    #[cfg(not(feature = "self-update"))]
     let arguments = Arguments::parse_from(arguments);
     let mut camera = CameraConfiguration::new(arguments.name, arguments.device)?;
     camera.publishing = arguments.publishing;
+    #[cfg(feature = "self-update")]
+    crate::update::notify();
     let stopped = CancellationToken::new();
     let publication = publisher::publish_camera_to_rooms(
         camera,

@@ -13,6 +13,7 @@ categories = ["multimedia::video"]
 [features]
 default = ["embedded-capture", "usb-discovery"]
 embedded-capture = ["dep:cameras"]
+self-update = ["dep:directories-next", "dep:rustls", "dep:self_update"]
 usb-discovery = ["dep:nusb", "dep:v4l"]
 
 [dependencies]
@@ -20,7 +21,10 @@ camera-capture-protocol = { path = "../camera-capture-protocol" }
 camera-media = { path = "../camera-media" }
 cameras = { path = "../cameras", optional = true }
 clap = { version = "4.6.7", features = ["derive", "env"] }
+directories-next = { version = "2", optional = true }
 livekit = { version = "=0.13.0", features = ["rustls-tls-native-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"], optional = true }
+self_update = { version = "1.3.3", default-features = false, features = ["github", "ureq", "rustls", "compression-tar-gz", "checksums"], optional = true }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time", "process", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }

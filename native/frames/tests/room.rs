@@ -93,7 +93,7 @@ async fn multiple_tracks_and_late_arrivals_produce_images_and_cancel_cleanly()
             panic!("missing image")
         };
         assert_eq!((frame.width, frame.height), (64, 32));
-        assert!(frame.captured_at_unix_ns > 0);
+        assert_eq!(frame.captured_at_unix_ns, None);
         assert!(frame.jpeg.starts_with(&[0xff, 0xd8]));
     }
     let removed_sid = publications[0].sid();

@@ -11,7 +11,7 @@ use std::{sync::Arc, time::Instant};
 pub fn camera_frame(
     buffer: &livekit::webrtc::video_frame::I420Buffer,
     rotation: VideoRotation,
-    captured_at_unix_ns: u128,
+    captured_at_unix_ns: Option<u128>,
     received_at: Instant,
 ) -> Result<CameraFrame, FrameError> {
     let jpeg = encode_jpeg(buffer, rotation).ok_or(FrameError::InvalidImage)?;
@@ -92,9 +92,9 @@ mod tests {
             (VideoRotation::VideoRotation180, (32, 16), (28, 8), (4, 8)),
             (VideoRotation::VideoRotation270, (16, 32), (8, 28), (8, 4)),
         ] {
-            let frame = camera_frame(&buffer, rotation, 123, Instant::now())?;
+            let frame = camera_frame(&buffer, rotation, Some(123), Instant::now())?;
             assert_eq!((frame.width, frame.height), dimensions);
-            assert_eq!(frame.captured_at_unix_ns, 123);
+            assert_eq!(frame.captured_at_unix_ns, Some(123));
             let image = image::load_from_memory(&frame.jpeg)?.to_luma8();
             assert_eq!(image.dimensions(), dimensions);
             assert!(image.get_pixel(dark.0, dark.1)[0] < 50);

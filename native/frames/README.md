@@ -31,10 +31,8 @@ For callers that supply their own JPEGs, the `camera-frame-store` crate
 provides the same types without a LiveKit dependency. Run its tests with
 `cargo test -p camera-frame-store`.
 
-`captured_at_unix_ns` uses a nonzero publisher timestamp when supplied, otherwise
-local arrival time. Source clocks may differ and timestamps do not establish
-exposure time. `received_at` is a local monotonic clock suitable for freshness
-checks. A frame can be old even though its source timestamp appears recent.
+`captured_at_unix_ns` is set only when the publisher supplies a nonzero capture
+timestamp. `received_at` records local arrival on a monotonic clock.
 Conversion errors are logged and the last successful image remains until the
 track ends; callers should reject images that exceed their age limit.
 

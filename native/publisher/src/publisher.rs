@@ -14,8 +14,9 @@ use livekit::{
         video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
     },
 };
-use std::sync::Arc;
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{
+    io::AsyncReadExt,
     sync::{mpsc, watch},
     task::JoinSet,
     time::Instant,
@@ -171,12 +172,13 @@ async fn publish_frames(
     stopped: &CancellationToken,
     observe: impl Fn(PublicationEvent),
 ) -> Result<(), PublisherError> {
-    let name = camera.name();
     let participant = room.local_participant();
     let mut publication: Option<PublishedTrack> = None;
     let maximum_frames_per_second = camera.publishing.stream_frame_rate();
     let publish_interval = frame_interval(maximum_frames_per_second);
     let mut next_publish_at = Instant::now();
+    let mut rotation = camera.publishing.rotation;
+    let mut next_rotation_read = next_publish_at;
     loop {
         tokio::select! {
             biased;
@@ -199,56 +201,43 @@ async fn publish_frames(
             () = stopped.cancelled() => return Ok(()),
             () = tokio::time::sleep_until(next_publish_at) => {}
         }
-        // Read only after pacing: any intervening frames have replaced this slot.
-        if publication.is_none() {
-            let Some(frame) = frames.borrow_and_update().clone() else {
-                continue;
-            };
-            let (width, height) = camera
-                .publishing
-                .rotation
-                .dimensions(frame.i420.width(), frame.i420.height());
-            let video_source = NativeVideoSource::new(VideoResolution { width, height }, false);
-            let track = LocalVideoTrack::create_video_track(
-                name,
-                RtcVideoSource::Native(video_source.clone()),
-            );
-            let mut metadata_features = FrameMetadataFeatures::default();
-            metadata_features.user_timestamp = true;
-            let options = TrackPublishOptions {
-                source: TrackSource::Camera,
-                video_codec: camera.publishing.codec.livekit_codec(),
-                simulcast: false,
-                video_encoding: Some(VideoEncoding {
-                    max_framerate: f64::from(maximum_frames_per_second),
-                    max_bitrate: 1_500_000,
-                }),
-                frame_metadata_features: metadata_features,
-                ..Default::default()
-            };
-            tokio::select! {
-                () = stopped.cancelled() => return Ok(()),
-                published = participant.publish_track(LocalTrack::Video(track.clone()), options) => { published?; }
+        if let Some(path) = camera.publishing.rotation_file.as_deref()
+            && Instant::now() >= next_rotation_read
+        {
+            next_rotation_read = Instant::now() + Duration::from_secs(1);
+            if let Ok(Some(updated)) =
+                tokio::time::timeout(Duration::from_millis(150), read_rotation(path)).await
+            {
+                rotation = updated;
             }
-            eprintln!(
-                "Camera {name}: publishing {}x{}",
-                frame.i420.width(),
-                frame.i420.height()
-            );
-            publication = Some(PublishedTrack {
-                source: video_source,
-                diagnostics: PublishingDiagnostics::start(
-                    name.to_owned(),
-                    track,
-                    camera.publishing.diagnostics,
-                ),
-            });
-            observe(PublicationEvent::Publishing);
         }
-        let (Some(track), Some(frame)) = (&publication, frames.borrow_and_update().clone()) else {
+        // Read only after pacing: any intervening frames have replaced this slot.
+        let Some(frame) = frames.borrow_and_update().clone() else {
             continue;
         };
-        let video_frame = livekit_frame(&frame, camera.publishing.rotation)?;
+        let dimensions = rotation.dimensions(frame.i420.width(), frame.i420.height());
+        if publication
+            .as_ref()
+            .is_some_and(|track| track.dimensions != dimensions)
+            && let Some(previous) = publication.take()
+        {
+            let previous_sid = previous.track.sid();
+            tokio::select! {
+                () = stopped.cancelled() => return Ok(()),
+                result = participant.unpublish_track(&previous_sid) => { result?; }
+            }
+        }
+        if publication.is_none() {
+            tokio::select! {
+                () = stopped.cancelled() => return Ok(()),
+                result = publish_track(camera, &participant, dimensions) => {
+                    publication = Some(result?);
+                }
+            }
+            observe(PublicationEvent::Publishing);
+        }
+        let Some(track) = &publication else { continue };
+        let video_frame = livekit_frame(&frame, rotation)?;
         let _ = track.source.capture_frame(&video_frame);
         track
             .diagnostics
@@ -258,8 +247,67 @@ async fn publish_frames(
     }
 }
 
+async fn read_rotation(path: &Path) -> Option<CameraRotation> {
+    let file = tokio::fs::File::open(path).await.ok()?;
+    let mut text = String::new();
+    if file.take(16).read_to_string(&mut text).await.ok()? == 16 {
+        return None;
+    }
+    parse_rotation(&text)
+}
+
+fn parse_rotation(text: &str) -> Option<CameraRotation> {
+    match text.trim() {
+        "0" => Some(CameraRotation::Degrees0),
+        "90" => Some(CameraRotation::Degrees90),
+        "180" => Some(CameraRotation::Degrees180),
+        "270" => Some(CameraRotation::Degrees270),
+        _ => None,
+    }
+}
+
+async fn publish_track(
+    camera: &CameraConfiguration,
+    participant: &livekit::participant::LocalParticipant,
+    dimensions: (u32, u32),
+) -> Result<PublishedTrack, PublisherError> {
+    let name = camera.name();
+    let (width, height) = dimensions;
+    let source = NativeVideoSource::new(VideoResolution { width, height }, false);
+    let track = LocalVideoTrack::create_video_track(name, RtcVideoSource::Native(source.clone()));
+    let mut metadata_features = FrameMetadataFeatures::default();
+    metadata_features.user_timestamp = true;
+    let options = TrackPublishOptions {
+        source: TrackSource::Camera,
+        video_codec: camera.publishing.codec.livekit_codec(),
+        simulcast: false,
+        video_encoding: Some(VideoEncoding {
+            max_framerate: f64::from(camera.publishing.stream_frame_rate()),
+            max_bitrate: 1_500_000,
+        }),
+        frame_metadata_features: metadata_features,
+        ..Default::default()
+    };
+    participant
+        .publish_track(LocalTrack::Video(track.clone()), options)
+        .await?;
+    eprintln!("Camera {name}: publishing {width}x{height}");
+    Ok(PublishedTrack {
+        source,
+        track: track.clone(),
+        dimensions,
+        diagnostics: PublishingDiagnostics::start(
+            name.to_owned(),
+            track,
+            camera.publishing.diagnostics,
+        ),
+    })
+}
+
 struct PublishedTrack {
     source: NativeVideoSource,
+    track: LocalVideoTrack,
+    dimensions: (u32, u32),
     diagnostics: PublishingDiagnostics,
 }
 
@@ -326,7 +374,15 @@ fn copy_plane(target: &mut [u8], source: &[u8], width: usize, rotation: CameraRo
 
 #[cfg(test)]
 mod tests {
-    use super::{CameraRotation, PublisherError, copy_plane, publishing_tokens};
+    use super::{CameraRotation, PublisherError, copy_plane, parse_rotation, publishing_tokens};
+
+    #[test]
+    fn live_rotation_accepts_only_supported_angles() {
+        assert_eq!(parse_rotation("270\n"), Some(CameraRotation::Degrees270));
+        assert_eq!(parse_rotation("180"), Some(CameraRotation::Degrees180));
+        assert_eq!(parse_rotation("0 90"), None);
+        assert_eq!(parse_rotation("45"), None);
+    }
 
     #[test]
     fn a_non_square_plane_rotates_clockwise_at_each_orientation() {

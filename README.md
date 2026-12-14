@@ -130,6 +130,10 @@ See [native publisher integration](native/publisher/README.md) before embedding 
 Use `--camera-rotation 90` or `--camera-rotation 270` for a sideways mount,
 or `--camera-rotation 180` for an upside-down camera. Quarter turns swap the
 published width and height. The default is `0`.
+For live adjustment, pass `--camera-rotation-file PATH` and atomically
+replace that file with one angle in degrees. A missing or invalid file
+preserves the last valid angle. A quarter turn that changes the frame size
+replaces the video track without closing the capture device or leaving the room.
 
 For the upstream SDK and examples, see
 [LiveKit's Rust SDK](https://github.com/livekit/rust-sdks/tree/main/examples/local_video).

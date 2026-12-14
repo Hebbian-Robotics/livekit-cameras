@@ -26,7 +26,7 @@ livekit = { version = "=0.13.0", features = ["rustls-tls-native-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"], optional = true }
 self_update = { version = "1.4.0", default-features = false, features = ["github", "ureq", "rustls", "compression-tar-gz", "checksums"], optional = true }
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time", "process", "io-util"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time", "process", "io-util", "fs"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 
 [lints]

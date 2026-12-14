@@ -102,7 +102,17 @@ async fn publish_to_rooms(
 ) -> Result<(), PublisherError> {
     let mut publications = JoinSet::new();
     for (index, token) in access_tokens.iter().enumerate() {
-        let camera = Arc::clone(&camera);
+        let camera = if access_tokens.len() > 1
+            && let Some(path) = &camera.publishing.metrics_file
+        {
+            let mut publication = (*camera).clone();
+            publication.publication_number = index + 1;
+            publication.publishing.metrics_file =
+                Some(path.with_extension(format!("room-{}.prom", index + 1)));
+            Arc::new(publication)
+        } else {
+            Arc::clone(&camera)
+        };
         let server_url = server_url.to_owned();
         let token = (*token).to_owned();
         let frames = frames.clone();
@@ -300,6 +310,8 @@ async fn publish_track(
             name.to_owned(),
             track,
             camera.publishing.diagnostics,
+            camera.publishing.metrics_file.clone(),
+            camera.publication_number,
         ),
     })
 }

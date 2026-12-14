@@ -1867,6 +1867,7 @@ dependencies = [
  "nusb",
  "rustls",
  "self_update",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",

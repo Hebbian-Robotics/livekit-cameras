@@ -3,6 +3,7 @@ pub(crate) use camera_capture_protocol::frame_interval;
 pub use camera_capture_protocol::{CameraDevice, CaptureOptions, ReopenPolicy};
 
 /// A named native camera and the operating-system identifier used to open it.
+#[derive(Clone)]
 pub struct CameraConfiguration {
     name: String,
     device: CameraDevice,
@@ -133,6 +134,9 @@ pub struct PublishingOptions {
     /// Report publishing performance every five seconds.
     #[arg(long = "camera-diagnostics", env = "LIVEKIT_CAMERA_DIAGNOSTICS")]
     pub diagnostics: bool,
+    /// Atomically publish encoder and frame age metrics to a Prometheus textfile.
+    #[arg(long = "camera-metrics-file", env = "LIVEKIT_CAMERA_METRICS_FILE")]
+    pub metrics_file: Option<std::path::PathBuf>,
 }
 
 impl PublishingOptions {

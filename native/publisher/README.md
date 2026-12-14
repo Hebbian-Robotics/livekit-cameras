@@ -75,3 +75,9 @@ publishing need testing on the target hardware.
 
 The upstream [LiveKit local video example](https://github.com/livekit/rust-sdks/tree/main/examples/local_video)
 provides SDK-level publishing and diagnostic examples.
+
+Set `--camera-metrics-file` or `LIVEKIT_CAMERA_METRICS_FILE` to write current
+encoder throughput, sent frame rate, capture-to-submission age and sample
+time as Prometheus metrics. The native publisher replaces the snapshot
+atomically. Multi-room publishing writes a numbered file for each
+publication. Consumers should drop snapshots whose sample time is stale.

@@ -8,7 +8,7 @@ use livekit::{
 };
 use std::{
     collections::HashMap,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
@@ -172,15 +172,7 @@ async fn receive_video(
             .as_ref()
             .and_then(|metadata| metadata.user_timestamp)
             .filter(|timestamp| *timestamp != 0)
-            .map_or_else(
-                || {
-                    SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_nanos()
-                },
-                |timestamp| u128::from(timestamp) * 1000,
-            );
+            .map(|timestamp| u128::from(timestamp) * 1_000);
         // One conversion at a time. The SDK retains only the newest waiting frame.
         let converted = tokio::task::spawn_blocking(move || {
             camera_frame(

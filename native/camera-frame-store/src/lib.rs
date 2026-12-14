@@ -19,7 +19,8 @@ pub struct CameraFrame {
     pub jpeg: Arc<[u8]>,
     pub width: u32,
     pub height: u32,
-    pub captured_at_unix_ns: u128,
+    /// Source-reported capture time, when available.
+    pub captured_at_unix_ns: Option<u128>,
     pub received_at: Instant,
 }
 
@@ -122,7 +123,7 @@ mod tests {
             jpeg: Arc::from([1_u8, 2, 3]),
             width: 1,
             height: 1,
-            captured_at_unix_ns: timestamp,
+            captured_at_unix_ns: Some(timestamp),
             received_at: Instant::now(),
         }
     }
@@ -150,7 +151,7 @@ mod tests {
         let LatestFrame::Available(second_reader) = frames.clone().latest("track_1") else {
             panic!("missing shared frame")
         };
-        assert_eq!(first_reader.captured_at_unix_ns, 2);
+        assert_eq!(first_reader.captured_at_unix_ns, Some(2));
         assert!(Arc::ptr_eq(&first_reader.jpeg, &newest.jpeg));
         assert!(Arc::ptr_eq(&second_reader.jpeg, &first_reader.jpeg));
         frames.register(TrackIdentity {

@@ -127,6 +127,8 @@ avoid selecting a different camera. Capture runs in a subprocess so blocked
 reads can be stopped.
 See [native publisher integration](native/publisher/README.md) before embedding it.
 
+For an upside-down camera, use `--camera-rotate-180` to rotate the published frames.
+
 For the upstream SDK and examples, see
 [LiveKit's Rust SDK](https://github.com/livekit/rust-sdks/tree/main/examples/local_video).
 Build prerequisites and platform checks are in [Contributing](CONTRIBUTING.md#native-rust).

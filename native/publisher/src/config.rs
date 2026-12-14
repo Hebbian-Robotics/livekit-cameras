@@ -111,6 +111,9 @@ pub struct PublishingOptions {
     /// Maximum conversion and publishing frame rate. Defaults to 15 fps.
     #[arg(long = "camera-stream-fps", env = "LIVEKIT_CAMERA_STREAM_FPS")]
     pub stream_frames_per_second: Option<std::num::NonZeroU32>,
+    /// Rotate the published image 180 degrees for an inverted camera mount.
+    #[arg(long = "camera-rotate-180", env = "LIVEKIT_CAMERA_ROTATE_180")]
+    pub rotate_180: bool,
     /// Requested video codec; the SDK falls back if unavailable.
     #[arg(
         long = "video-codec",

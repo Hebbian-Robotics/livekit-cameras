@@ -1,12 +1,13 @@
-export type CameraOrientation = "portrait" | "landscape";
+export const cameraRotations = ["automatic", "0", "90", "180", "270"] as const;
+export type VideoOrientation = (typeof cameraRotations)[number];
+export type CameraRotation = Exclude<VideoOrientation, "automatic">;
 
 export function orientedFrameSize(
   width: number,
   height: number,
-  orientation: CameraOrientation,
-): { width: number; height: number; rotate: boolean } {
-  const rotate = orientation === "landscape" ? height > width : width > height;
-  return rotate
-    ? { width: height, height: width, rotate }
-    : { width, height, rotate };
+  rotation: CameraRotation,
+): { width: number; height: number } {
+  return rotation === "90" || rotation === "270"
+    ? { width: height, height: width }
+    : { width, height };
 }

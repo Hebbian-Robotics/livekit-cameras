@@ -32,9 +32,11 @@ for token creation and permissions.
 3. Keep the page open and the device unlocked while streaming.
 
 The publisher sends video only, targeting 720p at 15 fps without simulcast.
-Automatic orientation publishes directly from the camera, so the stream can continue in a background tab on browsers that allow camera capture there. Select Portrait
-or Landscape before starting if you need rotation or flip, and keep the publisher
-visible in those modes. Camera selection and zoom depend on the device. Camera capture requires a secure origin; see MDN's
+Automatic orientation publishes directly from the camera, so streaming can
+continue in a background tab when the browser allows it. Use **Rotate camera**
+to switch between Automatic and fixed angles while streaming. Keep the page
+visible when using a fixed angle. Camera selection and zoom depend on the
+device. Camera capture requires a secure origin; see MDN's
 [getUserMedia security requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia#privacy_and_security).
 
 ### Create an invite

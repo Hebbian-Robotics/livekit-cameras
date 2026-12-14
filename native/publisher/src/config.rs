@@ -104,7 +104,7 @@ mod tests {
 }
 
 /// Video publishing choices shared by native integrations and the CLI.
-#[derive(Clone, Copy, Debug, Default, clap::Args)]
+#[derive(Clone, Debug, Default, clap::Args)]
 pub struct PublishingOptions {
     #[command(flatten)]
     pub capture: CaptureOptions,
@@ -119,6 +119,9 @@ pub struct PublishingOptions {
         default_value = "0"
     )]
     pub rotation: CameraRotation,
+    /// Read live orientation from a file containing one rotation in degrees.
+    #[arg(long = "camera-rotation-file", env = "LIVEKIT_CAMERA_ROTATION_FILE")]
+    pub rotation_file: Option<std::path::PathBuf>,
     /// Requested video codec; the SDK falls back if unavailable.
     #[arg(
         long = "video-codec",
@@ -135,14 +138,14 @@ pub struct PublishingOptions {
 impl PublishingOptions {
     /// The maximum frame rate for decoding and publishing the captured frames.
     #[must_use]
-    pub fn stream_frame_rate(self) -> u32 {
+    pub fn stream_frame_rate(&self) -> u32 {
         self.stream_frames_per_second
             .map_or(15, std::num::NonZeroU32::get)
     }
 }
 
 /// Physical rotation applied to the native publisher's captured pixels.
-#[derive(Clone, Copy, Debug, Default, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum CameraRotation {
     #[default]
     #[value(name = "0")]

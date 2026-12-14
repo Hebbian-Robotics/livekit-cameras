@@ -106,6 +106,7 @@ async fn publish_to_rooms(
             && let Some(path) = &camera.publishing.metrics_file
         {
             let mut publication = (*camera).clone();
+            publication.publication_number = index + 1;
             publication.publishing.metrics_file =
                 Some(path.with_extension(format!("room-{}.prom", index + 1)));
             Arc::new(publication)
@@ -310,6 +311,7 @@ async fn publish_track(
             track,
             camera.publishing.diagnostics,
             camera.publishing.metrics_file.clone(),
+            camera.publication_number,
         ),
     })
 }

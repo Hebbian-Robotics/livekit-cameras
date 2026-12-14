@@ -26,6 +26,7 @@ impl PublishingDiagnostics {
         track: LocalVideoTrack,
         enabled: bool,
         metrics_path: Option<PathBuf>,
+        publication_number: usize,
     ) -> Self {
         let periodic = enabled || metrics_path.is_some();
         let submission_age_us = periodic.then(|| Arc::new(AtomicU64::new(u64::MAX)));
@@ -55,8 +56,11 @@ impl PublishingDiagnostics {
                                 (value != u64::MAX).then(|| Duration::from_micros(value))
                             });
                             let sampled_at = SystemTime::now();
+                            let labels = format!(
+                                r#"{{camera="{name}",publication="{publication_number}"}}"#
+                            );
                             let result = tokio::task::spawn_blocking(move || {
-                                write_metrics(&path, rates, age, sampled_at)
+                                write_metrics(&path, &labels, rates, age, sampled_at)
                             })
                             .await;
                             if let Ok(Err(error)) = result {
@@ -165,6 +169,7 @@ fn report_statistics(
 
 fn write_metrics(
     path: &Path,
+    labels: &str,
     rates: EncodingRates,
     age: Option<Duration>,
     sampled_at: SystemTime,
@@ -179,22 +184,25 @@ fn write_metrics(
         .map_or(0, |duration| duration.as_secs());
     writeln!(
         output,
-        "camera_publisher_encoded_frames_per_second {}",
+        "camera_publisher_encoded_frames_per_second{labels} {}",
         rates.frames_per_second
     )?;
     writeln!(
         output,
-        "camera_publisher_sent_frames_per_second {}",
+        "camera_publisher_sent_frames_per_second{labels} {}",
         rates.sent_frames_per_second
     )?;
     if let Some(age) = age {
         writeln!(
             output,
-            "camera_publisher_submission_age_seconds {}",
+            "camera_publisher_submission_age_seconds{labels} {}",
             age.as_secs_f64()
         )?;
     }
-    writeln!(output, "camera_publisher_sample_unixtime {unix_seconds}")?;
+    writeln!(
+        output,
+        "camera_publisher_sample_unixtime{labels} {unix_seconds}"
+    )?;
     output.persist(path)?;
     Ok(())
 }
@@ -262,6 +270,36 @@ struct EncodingRates {
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publications_have_distinct_prometheus_label_sets() -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut snapshots = Vec::new();
+        for number in [1, 2] {
+            let path = directory.path().join(format!("{number}.prom"));
+            let labels = format!(r#"{{camera="front",publication="{number}"}}"#);
+            write_metrics(
+                &path,
+                &labels,
+                EncodingRates {
+                    frames_per_second: 12.0,
+                    sent_frames_per_second: 11.0,
+                    kilobits_per_second: 200.0,
+                    encode_ms: None,
+                },
+                None,
+                UNIX_EPOCH + Duration::from_secs(1),
+            )?;
+            snapshots.push(std::fs::read_to_string(path)?);
+        }
+        assert!(snapshots[0].contains(
+            r#"camera_publisher_sent_frames_per_second{camera="front",publication="1"} 11"#
+        ));
+        assert!(snapshots[1].contains(
+            r#"camera_publisher_sent_frames_per_second{camera="front",publication="2"} 11"#
+        ));
+        Ok(())
+    }
 
     #[test]
     fn rates_use_interval_deltas_and_reject_reset_counters() {

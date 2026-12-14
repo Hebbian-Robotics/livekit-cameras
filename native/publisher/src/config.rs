@@ -8,6 +8,7 @@ pub struct CameraConfiguration {
     name: String,
     device: CameraDevice,
     pub publishing: PublishingOptions,
+    pub(crate) publication_number: usize,
 }
 
 impl CameraConfiguration {
@@ -34,6 +35,7 @@ impl CameraConfiguration {
             name,
             device,
             publishing: PublishingOptions::default(),
+            publication_number: 1,
         })
     }
 

@@ -249,7 +249,7 @@ async fn publish_frames(
         let (Some(track), Some(frame)) = (&publication, frames.borrow_and_update().clone()) else {
             continue;
         };
-        let video_frame = livekit_frame(&frame)?;
+        let video_frame = livekit_frame(&frame, camera.publishing.rotate_180)?;
         let _ = track.source.capture_frame(&video_frame);
         track
             .diagnostics
@@ -266,6 +266,7 @@ struct PublishedTrack {
 
 fn livekit_frame(
     frame: &crate::capture::CapturedI420Frame,
+    rotate_180: bool,
 ) -> Result<VideoFrame<I420Buffer>, PublisherError> {
     let planes = frame.i420.planes();
     // Explicit packed strides match the shared I420 plane layout.
@@ -277,9 +278,9 @@ fn livekit_frame(
         frame.i420.width().div_ceil(2),
     );
     let (target_y, target_u, target_v) = buffer.data_mut();
-    target_y.copy_from_slice(planes.y);
-    target_u.copy_from_slice(planes.u);
-    target_v.copy_from_slice(planes.v);
+    copy_plane(target_y, planes.y, rotate_180);
+    copy_plane(target_u, planes.u, rotate_180);
+    copy_plane(target_v, planes.v, rotate_180);
     let timestamp_us = u64::try_from(frame.captured_at_unix_ns / 1_000)
         .map_err(|_| PublisherError::TimestampOutOfRange)?;
     Ok(VideoFrame {
@@ -295,9 +296,29 @@ fn livekit_frame(
     })
 }
 
+fn copy_plane(target: &mut [u8], source: &[u8], rotate_180: bool) {
+    if rotate_180 {
+        for (output, input) in target.iter_mut().zip(source.iter().rev()) {
+            *output = *input;
+        }
+    } else {
+        target.copy_from_slice(source);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{PublisherError, publishing_tokens};
+    use super::{PublisherError, copy_plane, publishing_tokens};
+
+    #[test]
+    fn an_inverted_mount_reverses_both_axes_of_each_plane() {
+        let source = [1, 2, 3, 4, 5, 6];
+        let mut target = [0; 6];
+        copy_plane(&mut target, &source, true);
+        assert_eq!(target, [6, 5, 4, 3, 2, 1]);
+        copy_plane(&mut target, &source, false);
+        assert_eq!(target, source);
+    }
 
     #[test]
     fn trims_room_token_whitespace_and_rejects_empty_tokens() -> Result<(), PublisherError> {

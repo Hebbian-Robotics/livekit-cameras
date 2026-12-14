@@ -1,3 +1,4 @@
+use crate::config::CameraRotation;
 use crate::{
     capture::{CaptureWorker, CapturedI420Frame},
     config::{CameraConfiguration, frame_interval},
@@ -203,13 +204,11 @@ async fn publish_frames(
             let Some(frame) = frames.borrow_and_update().clone() else {
                 continue;
             };
-            let video_source = NativeVideoSource::new(
-                VideoResolution {
-                    width: frame.i420.width(),
-                    height: frame.i420.height(),
-                },
-                false,
-            );
+            let (width, height) = camera
+                .publishing
+                .rotation
+                .dimensions(frame.i420.width(), frame.i420.height());
+            let video_source = NativeVideoSource::new(VideoResolution { width, height }, false);
             let track = LocalVideoTrack::create_video_track(
                 name,
                 RtcVideoSource::Native(video_source.clone()),
@@ -249,7 +248,7 @@ async fn publish_frames(
         let (Some(track), Some(frame)) = (&publication, frames.borrow_and_update().clone()) else {
             continue;
         };
-        let video_frame = livekit_frame(&frame, camera.publishing.rotate_180)?;
+        let video_frame = livekit_frame(&frame, camera.publishing.rotation)?;
         let _ = track.source.capture_frame(&video_frame);
         track
             .diagnostics
@@ -266,21 +265,19 @@ struct PublishedTrack {
 
 fn livekit_frame(
     frame: &crate::capture::CapturedI420Frame,
-    rotate_180: bool,
+    rotation: CameraRotation,
 ) -> Result<VideoFrame<I420Buffer>, PublisherError> {
     let planes = frame.i420.planes();
+    let source_width = usize::try_from(frame.i420.width())
+        .map_err(|_| PublisherError::Configuration("unsupported frame width".into()))?;
+    let (width, height) = rotation.dimensions(frame.i420.width(), frame.i420.height());
     // Explicit packed strides match the shared I420 plane layout.
-    let mut buffer = I420Buffer::with_strides(
-        frame.i420.width(),
-        frame.i420.height(),
-        frame.i420.width(),
-        frame.i420.width().div_ceil(2),
-        frame.i420.width().div_ceil(2),
-    );
+    let mut buffer =
+        I420Buffer::with_strides(width, height, width, width.div_ceil(2), width.div_ceil(2));
     let (target_y, target_u, target_v) = buffer.data_mut();
-    copy_plane(target_y, planes.y, rotate_180);
-    copy_plane(target_u, planes.u, rotate_180);
-    copy_plane(target_v, planes.v, rotate_180);
+    copy_plane(target_y, planes.y, source_width, rotation);
+    copy_plane(target_u, planes.u, source_width.div_ceil(2), rotation);
+    copy_plane(target_v, planes.v, source_width.div_ceil(2), rotation);
     let timestamp_us = u64::try_from(frame.captured_at_unix_ns / 1_000)
         .map_err(|_| PublisherError::TimestampOutOfRange)?;
     Ok(VideoFrame {
@@ -296,28 +293,55 @@ fn livekit_frame(
     })
 }
 
-fn copy_plane(target: &mut [u8], source: &[u8], rotate_180: bool) {
-    if rotate_180 {
-        for (output, input) in target.iter_mut().zip(source.iter().rev()) {
-            *output = *input;
+fn copy_plane(target: &mut [u8], source: &[u8], width: usize, rotation: CameraRotation) {
+    match rotation {
+        CameraRotation::Degrees0 => target.copy_from_slice(source),
+        CameraRotation::Degrees180 => {
+            for (output, input) in target.iter_mut().zip(source.iter().rev()) {
+                *output = *input;
+            }
         }
-    } else {
-        target.copy_from_slice(source);
+        CameraRotation::Degrees90 | CameraRotation::Degrees270 => {
+            let height = source.len() / width;
+            for (row, output) in target.chunks_exact_mut(height).enumerate() {
+                if matches!(rotation, CameraRotation::Degrees90) {
+                    for (pixel, input) in output
+                        .iter_mut()
+                        .zip(source[row..].iter().step_by(width).rev())
+                    {
+                        *pixel = *input;
+                    }
+                } else {
+                    for (pixel, input) in output
+                        .iter_mut()
+                        .zip(source[width - 1 - row..].iter().step_by(width))
+                    {
+                        *pixel = *input;
+                    }
+                }
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PublisherError, copy_plane, publishing_tokens};
+    use super::{CameraRotation, PublisherError, copy_plane, publishing_tokens};
 
     #[test]
-    fn an_inverted_mount_reverses_both_axes_of_each_plane() {
+    fn a_non_square_plane_rotates_clockwise_at_each_orientation() {
         let source = [1, 2, 3, 4, 5, 6];
-        let mut target = [0; 6];
-        copy_plane(&mut target, &source, true);
-        assert_eq!(target, [6, 5, 4, 3, 2, 1]);
-        copy_plane(&mut target, &source, false);
-        assert_eq!(target, source);
+        for (rotation, dimensions, expected) in [
+            (CameraRotation::Degrees0, (3, 2), [1, 2, 3, 4, 5, 6]),
+            (CameraRotation::Degrees90, (2, 3), [4, 1, 5, 2, 6, 3]),
+            (CameraRotation::Degrees180, (3, 2), [6, 5, 4, 3, 2, 1]),
+            (CameraRotation::Degrees270, (2, 3), [3, 6, 2, 5, 1, 4]),
+        ] {
+            let mut target = [0; 6];
+            assert_eq!(rotation.dimensions(3, 2), dimensions);
+            copy_plane(&mut target, &source, 3, rotation);
+            assert_eq!(target, expected);
+        }
     }
 
     #[test]

@@ -111,9 +111,14 @@ pub struct PublishingOptions {
     /// Maximum conversion and publishing frame rate. Defaults to 15 fps.
     #[arg(long = "camera-stream-fps", env = "LIVEKIT_CAMERA_STREAM_FPS")]
     pub stream_frames_per_second: Option<std::num::NonZeroU32>,
-    /// Rotate the published image 180 degrees for an inverted camera mount.
-    #[arg(long = "camera-rotate-180", env = "LIVEKIT_CAMERA_ROTATE_180")]
-    pub rotate_180: bool,
+    /// Clockwise rotation of published frames in degrees.
+    #[arg(
+        long = "camera-rotation",
+        env = "LIVEKIT_CAMERA_ROTATION",
+        value_enum,
+        default_value = "0"
+    )]
+    pub rotation: CameraRotation,
     /// Requested video codec; the SDK falls back if unavailable.
     #[arg(
         long = "video-codec",
@@ -133,6 +138,29 @@ impl PublishingOptions {
     pub fn stream_frame_rate(self) -> u32 {
         self.stream_frames_per_second
             .map_or(15, std::num::NonZeroU32::get)
+    }
+}
+
+/// Physical rotation applied to the native publisher's captured pixels.
+#[derive(Clone, Copy, Debug, Default, clap::ValueEnum)]
+pub enum CameraRotation {
+    #[default]
+    #[value(name = "0")]
+    Degrees0,
+    #[value(name = "90")]
+    Degrees90,
+    #[value(name = "180")]
+    Degrees180,
+    #[value(name = "270")]
+    Degrees270,
+}
+
+impl CameraRotation {
+    pub(crate) fn dimensions(self, width: u32, height: u32) -> (u32, u32) {
+        match self {
+            Self::Degrees90 | Self::Degrees270 => (height, width),
+            Self::Degrees0 | Self::Degrees180 => (width, height),
+        }
     }
 }
 

@@ -20,15 +20,15 @@ import {
   zoomRange,
 } from "./phone-lenses.js";
 import {
-  type CameraOrientation,
+  type CameraRotation,
   orientedFrameSize,
+  type VideoOrientation,
 } from "./phone-orientation.js";
 import type { ClaimRoomConnection, RoomConnection } from "./room-connection.js";
 
 const PHONE_CAMERA_FRAME_RATE = 15;
 const CHOSEN_CAMERA_KEY = "phone-camera-lens";
 
-export type VideoOrientation = CameraOrientation | "automatic";
 export type VideoFlow = "waiting" | "sending" | "stalled";
 export type CameraControls = {
   cameras: CameraOption[];
@@ -41,7 +41,6 @@ type SessionOptions = {
   claimRoomConnection: ClaimRoomConnection;
   preview: HTMLVideoElement | null;
   orientation: VideoOrientation;
-  isFlipped: () => boolean;
   send: (event: CameraSessionEvent) => void;
   onStatus: (message: string) => void;
   onControls: (controls: CameraControls) => void;
@@ -78,8 +77,7 @@ function rememberCamera(deviceId: string): void {
 
 async function createOrientedOutput(
   cameraTrack: LocalVideoTrack,
-  orientation: CameraOrientation,
-  isFlipped: () => boolean,
+  orientation: CameraRotation,
 ): Promise<{
   track: LocalVideoTrack;
   stop: () => void;
@@ -88,8 +86,7 @@ async function createOrientedOutput(
   const source = document.createElement("video");
   source.muted = true;
   source.playsInline = true;
-  // Not cameraTrack.attach(): on Safari and Firefox it reassigns srcObject in a
-  // timeout, which aborts the play() awaited below.
+  // Safari and Firefox defer the SDK attachment and can abort the pending play().
   source.srcObject = new MediaStream([cameraTrack.mediaStreamTrack]);
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
@@ -116,15 +113,15 @@ async function createOrientedOutput(
         canvas.height = frame.height;
       }
       context.save();
-      if ((orientation === "landscape") !== isFlipped()) {
-        context.translate(canvas.width, canvas.height);
-        context.rotate(Math.PI);
-      }
-      if (frame.rotate) {
-        context.translate(canvas.width, 0);
-        context.rotate(Math.PI / 2);
-      }
-      context.drawImage(source, 0, 0, source.videoWidth, source.videoHeight);
+      context.translate(canvas.width / 2, canvas.height / 2);
+      context.rotate((Number(orientation) * Math.PI) / 180);
+      context.drawImage(
+        source,
+        -source.videoWidth / 2,
+        -source.videoHeight / 2,
+        source.videoWidth,
+        source.videoHeight,
+      );
       context.restore();
       lastFrameTime = time;
     }
@@ -171,7 +168,6 @@ export function startCameraSession({
   claimRoomConnection,
   preview,
   orientation,
-  isFlipped,
   send,
   onStatus,
   onControls,
@@ -190,6 +186,9 @@ export function startCameraSession({
   const { signal } = lifetime;
   let room: Room | undefined;
   let camera: LocalVideoTrack | undefined;
+  let publishedTrack: LocalVideoTrack | undefined;
+  let selectedOrientation = orientation;
+  let pendingAdjustment = Promise.resolve();
   let output: Awaited<ReturnType<typeof createOrientedOutput>> | undefined;
   let wakeLock: WakeLockSentinel | undefined;
   let controls: CameraControls | undefined;
@@ -204,7 +203,7 @@ export function startCameraSession({
       ?.off(RoomEvent.Reconnecting, reconnecting)
       .off(RoomEvent.Reconnected, connected)
       .off(RoomEvent.Disconnected, disconnected);
-    if (preview) (output?.track ?? camera)?.detach(preview);
+    if (preview) publishedTrack?.detach(preview);
     output?.stop();
     camera?.stop();
     // Keep the participant reserved until the old room has finished leaving.
@@ -270,7 +269,12 @@ export function startCameraSession({
         camera.stop();
         return;
       }
-      await output?.refresh();
+      if (output) {
+        await output.refresh();
+      } else {
+        await publishedTrack?.replaceTrack(camera.mediaStreamTrack, true);
+        await publishedTrack?.unmute();
+      }
       if (signal.aborted) return;
       if (deviceId) rememberCamera(deviceId);
     } catch (error: unknown) {
@@ -281,6 +285,56 @@ export function startCameraSession({
       );
     }
     await updateControls(camera);
+  }
+
+  function adjust(work: () => Promise<void>): Promise<void> {
+    const adjustment = pendingAdjustment.then(work);
+    pendingAdjustment = adjustment.catch(() => {});
+    return adjustment;
+  }
+
+  async function rotateCamera(next: VideoOrientation): Promise<void> {
+    if (
+      !camera ||
+      !publishedTrack ||
+      signal.aborted ||
+      next === selectedOrientation
+    )
+      return;
+    const previousTrack =
+      output?.track.mediaStreamTrack ?? camera.mediaStreamTrack;
+    const replacement =
+      next === "automatic"
+        ? undefined
+        : await createOrientedOutput(camera, next);
+    if (signal.aborted) {
+      replacement?.stop();
+      return;
+    }
+    try {
+      await publishedTrack.replaceTrack(
+        replacement?.track.mediaStreamTrack ?? camera.mediaStreamTrack,
+        true,
+      );
+    } catch (error) {
+      if (!signal.aborted) {
+        try {
+          await publishedTrack.replaceTrack(previousTrack, true);
+        } catch {
+          onStatus("Could not restore the camera stream.");
+          send({ type: "FAIL" });
+        }
+      }
+      replacement?.stop();
+      throw error;
+    }
+    if (signal.aborted) {
+      replacement?.stop();
+      return;
+    }
+    output?.stop();
+    output = replacement;
+    selectedOrientation = next;
   }
 
   function reconnecting(): void {
@@ -304,7 +358,8 @@ export function startCameraSession({
       return;
     }
     void keepScreenAwake();
-    if (camera?.mediaStreamTrack.readyState === "ended") void restartCamera();
+    if (camera?.mediaStreamTrack.readyState === "ended")
+      void adjust(() => restartCamera());
   }
 
   function monitorVideo(track: LocalVideoTrack): void {
@@ -354,14 +409,18 @@ export function startCameraSession({
       send({ type: "CAPTURED" });
       stage = "prepare";
       if (orientation !== "automatic") {
-        output = await createOrientedOutput(camera, orientation, isFlipped);
+        output = await createOrientedOutput(camera, orientation);
         if (signal.aborted) {
           output.stop();
           return;
         }
       }
       // Automatic orientation keeps publishing while canvas animation is suspended.
-      const publishedTrack = output?.track ?? camera;
+      publishedTrack = new LocalVideoTrack(
+        output?.track.mediaStreamTrack ?? camera.mediaStreamTrack,
+        undefined,
+        true,
+      );
       if (preview) publishedTrack.attach(preview);
       send({ type: "PREPARED" });
       stage = "connect";
@@ -397,5 +456,10 @@ export function startCameraSession({
   }
 
   void publish();
-  return { stop, switchCamera: restartCamera, changeZoom };
+  return {
+    stop,
+    switchCamera: (deviceId: string) => adjust(() => restartCamera(deviceId)),
+    rotateCamera: (next: VideoOrientation) => adjust(() => rotateCamera(next)),
+    changeZoom,
+  };
 }

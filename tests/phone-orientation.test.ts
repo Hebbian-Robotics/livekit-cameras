@@ -1,20 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { orientedFrameSize } from "../src/phone-orientation.js";
 
-describe("phone camera orientation", () => {
+describe("phone camera rotation", () => {
   it.each([
-    [720, 1280, "landscape", 1280, 720, true],
-    [1280, 720, "portrait", 720, 1280, true],
-    [720, 1280, "portrait", 720, 1280, false],
-    [1280, 720, "landscape", 1280, 720, false],
-  ] as const)(
-    "orients a %i by %i frame as %s",
-    (width, height, orientation, expectedWidth, expectedHeight, rotate) => {
-      expect(orientedFrameSize(width, height, orientation)).toEqual({
-        width: expectedWidth,
-        height: expectedHeight,
-        rotate,
-      });
-    },
-  );
+    ["0", 1280, 720],
+    ["90", 720, 1280],
+    ["180", 1280, 720],
+    ["270", 720, 1280],
+  ] as const)("publishes a frame at %s degrees", (angle, width, height) => {
+    expect(orientedFrameSize(1280, 720, angle)).toEqual({ width, height });
+  });
 });

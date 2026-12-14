@@ -1,10 +1,5 @@
 import { useMachine } from "@xstate/react";
-import {
-  RectangleHorizontalIcon,
-  RectangleVerticalIcon,
-  RotateCwIcon,
-  VideoIcon,
-} from "lucide-react";
+import { RotateCwIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,30 +22,15 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { Slider } from "@/components/ui/slider";
-import { Toggle } from "@/components/ui/toggle";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { phoneCameraMachine } from "./phone-camera-machine.js";
 import {
   type CameraControls,
   startCameraSession,
   type VideoFlow,
-  type VideoOrientation,
 } from "./phone-camera-session.js";
+import { cameraRotations, type VideoOrientation } from "./phone-orientation.js";
 import type { ClaimRoomConnection, RoomConnection } from "./room-connection.js";
 import "./phone.css";
-
-const orientationOptions = {
-  automatic: { label: "Automatic", Icon: VideoIcon },
-  portrait: { label: "Portrait", Icon: RectangleVerticalIcon },
-  landscape: { label: "Landscape", Icon: RectangleHorizontalIcon },
-} satisfies Record<
-  VideoOrientation,
-  { label: string; Icon: typeof RectangleVerticalIcon }
->;
 
 export function PhoneCamera({
   connection,
@@ -63,8 +43,7 @@ export function PhoneCamera({
   const [orientation, setOrientation] = useState<VideoOrientation>("automatic");
   const [videoFlow, setVideoFlow] = useState<VideoFlow>("waiting");
   const orientationRef = useRef<VideoOrientation>("automatic");
-  const [flipped, setFlipped] = useState(false);
-  const flippedRef = useRef(false);
+  const [rotating, setRotating] = useState(false);
   const preview = useRef<HTMLVideoElement>(null);
   const [controls, setControls] = useState<CameraControls | null>(null);
   const session = useRef<ReturnType<typeof startCameraSession>>(null);
@@ -76,7 +55,6 @@ export function PhoneCamera({
           claimRoomConnection,
           preview: preview.current,
           orientation: orientationRef.current,
-          isFlipped: () => flippedRef.current,
           send,
           onStatus: setStatus,
           onControls: setControls,
@@ -98,8 +76,25 @@ export function PhoneCamera({
       : "idle";
   const { cameras = [], activeCameraId, zoom } = controls ?? {};
 
-  const { label: orientationLabel, Icon: OrientationIcon } =
-    orientationOptions[orientation];
+  const orientationLabel =
+    orientation === "automatic" ? "Automatic" : `${orientation}°`;
+
+  async function changeOrientation(value: unknown): Promise<void> {
+    const next = cameraRotations.find((rotation) => rotation === value);
+    if (next === undefined || rotating) return;
+    setRotating(true);
+    try {
+      await session.current?.rotateCamera(next);
+      orientationRef.current = next;
+      setOrientation(next);
+    } catch (error) {
+      setStatus(
+        error instanceof Error ? error.message : "Could not rotate the camera.",
+      );
+    } finally {
+      setRotating(false);
+    }
+  }
 
   return (
     <section className="phone-camera">
@@ -144,70 +139,32 @@ export function PhoneCamera({
         <div className="flex items-center gap-2">
           <DropdownMenu modal={false}>
             <DropdownMenuIconTrigger
-              label={`Video orientation: ${orientationLabel}`}
-              tooltip="Change video orientation"
+              label={`Rotate camera: ${orientationLabel}`}
+              tooltip="Rotate camera"
               variant="outline"
-              disabled={cameraState !== "idle"}
+              disabled={cameraState === "starting" || rotating}
             >
-              <OrientationIcon aria-hidden="true" />
+              <RotateCwIcon aria-hidden="true" />
             </DropdownMenuIconTrigger>
             <DropdownMenuContent className="min-w-42" collisionPadding={12}>
               <DropdownMenuRadioGroup
-                aria-label="Video orientation"
+                aria-label="Rotate camera"
                 value={orientation}
-                onValueChange={(selectedOrientation) => {
-                  if (
-                    selectedOrientation !== "automatic" &&
-                    selectedOrientation !== "portrait" &&
-                    selectedOrientation !== "landscape"
-                  )
-                    return;
-                  orientationRef.current = selectedOrientation;
-                  setOrientation(selectedOrientation);
-                }}
+                onValueChange={(value) => void changeOrientation(value)}
               >
-                {(["automatic", "portrait", "landscape"] as const).map(
-                  (option) => {
-                    const { label, Icon } = orientationOptions[option];
-                    return (
-                      <DropdownMenuRadioItem
-                        className="min-h-11"
-                        closeOnClick
-                        key={option}
-                        value={option}
-                      >
-                        <Icon aria-hidden="true" />
-                        {label}
-                      </DropdownMenuRadioItem>
-                    );
-                  },
-                )}
+                {cameraRotations.map((angle) => (
+                  <DropdownMenuRadioItem
+                    className="min-h-11"
+                    closeOnClick
+                    key={angle}
+                    value={angle}
+                  >
+                    {angle === "automatic" ? "Automatic" : `${angle}°`}
+                  </DropdownMenuRadioItem>
+                ))}
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Toggle
-                  aria-label="Flip 180°"
-                  className="size-11 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-                  variant="outline"
-                  disabled={orientation === "automatic"}
-                  pressed={orientation !== "automatic" && flipped}
-                  onPressedChange={(pressed) => {
-                    flippedRef.current = pressed;
-                    setFlipped(pressed);
-                  }}
-                />
-              }
-            >
-              <RotateCwIcon
-                aria-hidden="true"
-                className="group-aria-pressed/toggle:rotate-180"
-              />
-            </TooltipTrigger>
-            <TooltipContent sideOffset={8}>Flip 180°</TooltipContent>
-          </Tooltip>
         </div>
         {orientation !== "automatic" && (
           <p>Keep this tab visible while streaming with manual orientation.</p>
@@ -220,6 +177,7 @@ export function PhoneCamera({
             id="camera-device"
             className="[&_select]:min-h-11"
             value={activeCameraId ?? ""}
+            disabled={rotating}
             onChange={(event) => {
               const selectedDeviceId = event.currentTarget.value;
               if (selectedDeviceId)

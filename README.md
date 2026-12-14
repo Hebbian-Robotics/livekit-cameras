@@ -127,7 +127,9 @@ avoid selecting a different camera. Capture runs in a subprocess so blocked
 reads can be stopped.
 See [native publisher integration](native/publisher/README.md) before embedding it.
 
-For an upside-down camera, use `--camera-rotate-180` to rotate the published frames.
+Use `--camera-rotation 90` or `--camera-rotation 270` for a sideways mount,
+or `--camera-rotation 180` for an upside-down camera. Quarter turns swap the
+published width and height. The default is `0`.
 
 For the upstream SDK and examples, see
 [LiveKit's Rust SDK](https://github.com/livekit/rust-sdks/tree/main/examples/local_video).

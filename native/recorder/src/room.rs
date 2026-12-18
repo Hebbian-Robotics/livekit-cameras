@@ -67,7 +67,7 @@ struct CameraTask {
 /// Record subscribed video tracks until cancellation.
 ///
 /// # Errors
-/// Returns connection, room closure, or task errors.
+/// Returns connection, room disconnection, room closure, or task errors.
 pub async fn record_room(
     url: &str,
     token: &str,
@@ -80,9 +80,10 @@ pub async fn record_room(
         result = Room::connect(url, token, RoomOptions::default()) => result?,
     };
     let mut recorders: HashMap<String, CameraTask> = HashMap::new();
-    loop {
+    let disconnect_error = loop {
         let event = tokio::select! {
-            () = stopped.cancelled() => break,
+            biased;
+            () = stopped.cancelled() => break None,
             event = events.recv() => event,
         };
         match event {
@@ -143,10 +144,18 @@ pub async fn record_room(
                     },
                 );
             }
-            None => break,
-            _ => {}
+            Some(event) => {
+                if let Some(error) = disconnect_from_event(Some(&event)) {
+                    break Some(error);
+                }
+            }
+            None => {
+                if let Some(error) = disconnect_from_event(None) {
+                    break Some(error);
+                }
+            }
         }
-    }
+    };
     // Stop reception first; cooperative cancellation leaves every writer alive
     // until its current frame and final archive pass are finished.
     let room_result = room.close().await;
@@ -158,8 +167,21 @@ pub async fn record_room(
             eprintln!("Recording {name}: {error}");
         }
     }
+    if let Some(error) = disconnect_error {
+        return Err(error);
+    }
     room_result?;
     Ok(())
+}
+
+fn disconnect_from_event(event: Option<&RoomEvent>) -> Option<RecorderError> {
+    match event {
+        Some(RoomEvent::Disconnected { reason }) => {
+            Some(RecorderError::Disconnected(format!("{reason:?}")))
+        }
+        None => Some(RecorderError::Disconnected("event stream closed".into())),
+        _ => None,
+    }
 }
 
 async fn record_camera(
@@ -240,7 +262,24 @@ fn pack_i420(frame: &BoxVideoFrame) -> Result<I420Frame, RecorderError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{RecorderError, TimestampAudit, VideoEvent};
+    use super::{RecorderError, TimestampAudit, VideoEvent, disconnect_from_event};
+    use livekit::{DisconnectReason, RoomEvent};
+
+    #[test]
+    fn room_disconnection_is_reported_as_an_error() {
+        let disconnected = RoomEvent::Disconnected {
+            reason: DisconnectReason::JoinFailure,
+        };
+        assert!(matches!(
+            disconnect_from_event(Some(&disconnected)),
+            Some(RecorderError::Disconnected(reason)) if reason == "JoinFailure"
+        ));
+        assert!(matches!(
+            disconnect_from_event(None),
+            Some(RecorderError::Disconnected(reason)) if reason == "event stream closed"
+        ));
+        assert!(disconnect_from_event(Some(&RoomEvent::Reconnecting)).is_none());
+    }
 
     #[test]
     fn recording_uses_publisher_time_and_reports_arrival_fallbacks() -> Result<(), RecorderError> {

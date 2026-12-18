@@ -47,6 +47,7 @@ cargo deny --manifest-path native/frames/Cargo.toml --config native/frames/deny.
 cargo deny --manifest-path native/camera-recording/Cargo.toml --config native/camera-recording/deny.toml --all-features --exclude-dev --locked check bans
 cargo deny --manifest-path native/recorder/Cargo.toml --config native/recorder/deny.toml --all-features --exclude-dev --locked check bans
 cargo deny --manifest-path native/invite/Cargo.toml --config native/invite/deny.toml --all-features --exclude-dev --locked check bans
+cargo deny --manifest-path native/room/Cargo.toml --config native/room/deny.toml --all-features --exclude-dev --locked check bans
 cargo fmt
 CXX=clang++-21 cargo clippy --workspace --all-targets --all-features -- -D warnings
 CXX=clang++-21 cargo test --workspace

@@ -25,6 +25,8 @@ pub trait VideoOutput: Send + Sync {
 pub enum RecorderError {
     #[error("LiveKit: {0}")]
     Room(#[from] livekit::RoomError),
+    #[error("LiveKit room disconnected: {0}")]
+    Disconnected(String),
     #[error("task: {0}")]
     Task(#[from] tokio::task::JoinError),
     #[error("I/O: {0}")]

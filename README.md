@@ -28,7 +28,7 @@ See LiveKit's [tokens and grants](https://docs.livekit.io/frontends/reference/to
 for token creation and permissions.
 
 1. In **Setup**, enter the server URL and a camera-publishing token, then save
-   the connection. A publishing invite link or QR code opens **Stream** directly.
+   the connection. This opens **Stream**, just like a publishing invite link or QR code.
 2. In **Stream**, select **Start streaming** and allow camera access.
 3. Keep the page open and the device unlocked while streaming.
 
@@ -65,8 +65,9 @@ and token handling.
 
 ## Room viewer
 
-Save a subscribe-enabled token in **Setup**, then select **Room viewer** and
-**Join room**. A viewer invite opens **Room viewer** directly. The viewer watches
+Save a viewer-only token in **Setup** to open **Room viewer**, then select
+**Join room**. If the token also allows camera publishing, **Stream** opens
+first and you can switch to **Room viewer**. A viewer invite opens **Room viewer** directly. The viewer watches
 existing tracks, including cameras that join later, without opening a camera or
 playing audio.
 

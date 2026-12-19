@@ -22,6 +22,7 @@ import {
   createRoomConnectionClaims,
   type RoomSettings,
   readRoomSettings,
+  viewAfterSetup,
 } from "./room-connection.js";
 import { RoomSetup } from "./room-setup.js";
 import { RoomViewer } from "./room-viewer.js";
@@ -233,7 +234,11 @@ function CameraShell({ initialLocation }: { initialLocation: CameraLocation }) {
             key={inviteRevision}
             settings={settings}
             inviteError={inviteError}
-            onSave={saveRoomSettings}
+            onSave={(connection) => {
+              const view = viewAfterSetup(connection);
+              saveRoomSettings(connection);
+              window.location.hash = cameraViewHref(view);
+            }}
           />
         </div>
         <div

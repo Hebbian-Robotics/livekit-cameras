@@ -66,6 +66,14 @@ export function readRoomSettings(
   };
 }
 
+export function viewAfterSetup(settings: RoomSettings): "publish" | "room" {
+  if (settings.token.canStream) return "publish";
+  if ((settings.viewerToken ?? settings.token).canView) return "room";
+  throw new Error(
+    "Enter a token that can publish camera video or subscribe to the room.",
+  );
+}
+
 export type ClaimRoomConnection = (
   connection: RoomConnection,
 ) => (() => void) | undefined;

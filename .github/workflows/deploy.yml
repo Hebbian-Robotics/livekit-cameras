@@ -74,6 +74,9 @@ jobs:
             invite:
               - 'native/invite/**'
               - '!**/*.md'
+            room:
+              - 'native/room/**'
+              - '!**/*.md'
             native-shared:
               - 'scripts/prepare-webrtc.sh'
               - 'Cargo.toml'
@@ -112,6 +115,7 @@ jobs:
           FRAME_STORE: ${{ steps.filter.outputs['frame-store'] }}
           FRAMES: ${{ steps.filter.outputs.frames }}
           INVITE: ${{ steps.filter.outputs.invite }}
+          ROOM: ${{ steps.filter.outputs.room }}
           SHARED: ${{ steps.filter.outputs['native-shared'] }}
         run: |
           scope="--workspace"
@@ -124,6 +128,7 @@ jobs:
             [[ "$FRAME_STORE" == "true" ]] && package_names+=(camera-frame-store livekit-camera-frames)
             [[ "$FRAMES" == "true" ]] && package_names+=(livekit-camera-frames)
             [[ "$INVITE" == "true" ]] && package_names+=(livekit-camera-invite)
+            [[ "$ROOM" == "true" ]] && package_names+=(livekit-camera-room)
             if (( ${#package_names[@]} > 0 )); then
               scope=""
               while IFS= read -r package_name; do
@@ -173,6 +178,7 @@ jobs:
           cargo deny --manifest-path native/camera-recording/Cargo.toml --config native/camera-recording/deny.toml --all-features --exclude-dev --locked check bans
           cargo deny --manifest-path native/recorder/Cargo.toml --config native/recorder/deny.toml --all-features --exclude-dev --locked check bans
           cargo deny --manifest-path native/invite/Cargo.toml --config native/invite/deny.toml --all-features --exclude-dev --locked check bans
+          cargo deny --manifest-path native/room/Cargo.toml --config native/room/deny.toml --all-features --exclude-dev --locked check bans
       # Workspace builds unify the media encoder features, so the minimal
       # configuration dependents actually compile needs its own check.
       - name: Check featureless media crate

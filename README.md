@@ -17,6 +17,7 @@ applications. This is an independent project, not an official LiveKit product.
 | Read the latest image                   | [Rust frame API](native/frames/README.md)           |
 | Record timestamped H.264 video          | [Rust recorder](native/recorder/README.md)          |
 | Build browser invite links and QR codes | [Rust invite API](native/invite/README.md)          |
+| Manage room participants                | [Rust room API](native/room/README.md)              |
 
 ## Browser camera
 

@@ -39,7 +39,7 @@
     "check:all": "pnpm check && pnpm check:native",
     "knip": "knip",
     "cargo:machete": "cargo machete --with-metadata --skip-target-dir",
-    "check:architecture": "cargo deny --manifest-path native/cameras/Cargo.toml --config native/cameras/deny.toml --all-features --exclude-dev --locked check bans && cargo deny --manifest-path native/invite/Cargo.toml --config native/invite/deny.toml --all-features --exclude-dev --locked check bans"
+    "check:architecture": "cargo deny --manifest-path native/cameras/Cargo.toml --config native/cameras/deny.toml --all-features --exclude-dev --locked check bans && cargo deny --manifest-path native/invite/Cargo.toml --config native/invite/deny.toml --all-features --exclude-dev --locked check bans && cargo deny --manifest-path native/room/Cargo.toml --config native/room/deny.toml --all-features --exclude-dev --locked check bans"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

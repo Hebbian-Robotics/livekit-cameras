@@ -1,0 +1,18 @@
+[package]
+name = "livekit-camera-room"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+description = "LiveKit camera room participant management for trusted backends"
+repository = "https://github.com/Hebbian-Robotics/livekit-cameras"
+categories = ["multimedia::video"]
+
+[dependencies]
+livekit-api = { version = "=0.12.1", default-features = false, features = ["services", "rustls-tls-native-roots"] }
+tokio = { version = "1", features = ["time"] }
+thiserror = "2"
+
+[lints]
+workspace = true

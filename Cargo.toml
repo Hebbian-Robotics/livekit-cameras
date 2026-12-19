@@ -10,6 +10,7 @@ members = [
     "native/camera-recording",
     "native/frames",
     "native/invite",
+    "native/room",
 ]
 
 [workspace.lints.clippy]

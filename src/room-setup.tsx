@@ -14,12 +14,8 @@ export function RoomSetup({
   inviteError: string | undefined;
   onSave: (settings: RoomSettings) => void;
 }) {
-  const [feedback, setFeedback] = useState<{
-    message: string;
-    isError: boolean;
-  }>();
+  const [validationError, setValidationError] = useState(inviteError);
   const feedbackElement = useRef<HTMLParagraphElement>(null);
-  const validationError = feedback?.isError ?? Boolean(inviteError);
 
   return (
     <section className="phone-camera">
@@ -33,7 +29,7 @@ export function RoomSetup({
         aria-labelledby="setup-heading"
         className="connection-form"
         method="post"
-        onInput={() => setFeedback({ message: "", isError: false })}
+        onInput={() => setValidationError(undefined)}
         onSubmit={(event) => {
           event.preventDefault();
           const fields = new FormData(event.currentTarget);
@@ -45,15 +41,11 @@ export function RoomSetup({
                 String(fields.get("viewerToken") ?? ""),
               ),
             );
-            setFeedback({
-              message: "Connection saved.",
-              isError: false,
-            });
+            setValidationError(undefined);
           } catch (error: unknown) {
-            setFeedback({
-              message: errorMessage(error, "Check the connection details."),
-              isError: true,
-            });
+            setValidationError(
+              errorMessage(error, "Check the connection details."),
+            );
             feedbackElement.current?.focus();
           }
         }}
@@ -120,7 +112,7 @@ export function RoomSetup({
           role="status"
           tabIndex={-1}
         >
-          {feedback?.message ?? inviteError}
+          {validationError}
         </p>
       </form>
     </section>

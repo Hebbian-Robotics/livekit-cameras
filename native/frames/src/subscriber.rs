@@ -93,11 +93,20 @@ pub async fn subscribe(
         let _ = task.await;
         frames.remove(&sid);
     }
-    let close_result = room.close().await;
+    finish_subscribe(disconnect_error, room.close().await)
+}
+
+fn finish_subscribe(
+    disconnect_error: Option<livekit::RoomError>,
+    close_result: Result<(), livekit::RoomError>,
+) -> Result<(), livekit::RoomError> {
     if let Some(error) = disconnect_error {
         return Err(error);
     }
-    close_result
+    match close_result {
+        Ok(()) | Err(livekit::RoomError::AlreadyClosed) => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 fn disconnect_from_event(event: Option<&RoomEvent>) -> Option<livekit::RoomError> {
@@ -251,7 +260,7 @@ async fn report_frame_stall(
 
 #[cfg(test)]
 mod tests {
-    use super::disconnect_from_event;
+    use super::{disconnect_from_event, finish_subscribe};
     use livekit::{DisconnectReason, RoomError, RoomEvent};
 
     #[test]
@@ -268,5 +277,24 @@ mod tests {
             Some(RoomError::Internal(detail)) if detail == "LiveKit room event stream closed"
         ));
         assert!(disconnect_from_event(Some(&RoomEvent::Reconnecting)).is_none());
+    }
+
+    #[test]
+    fn final_subscribe_result_handles_cancellation_and_close_races() {
+        assert!(finish_subscribe(None, Ok(())).is_ok());
+        assert!(finish_subscribe(None, Err(RoomError::AlreadyClosed)).is_ok());
+
+        let disconnected = disconnect_from_event(Some(&RoomEvent::Disconnected {
+            reason: DisconnectReason::JoinFailure,
+        }));
+        assert!(matches!(
+            finish_subscribe(disconnected, Err(RoomError::AlreadyClosed)),
+            Err(RoomError::Internal(detail)) if detail == "LiveKit room disconnected: JoinFailure"
+        ));
+
+        assert!(matches!(
+            finish_subscribe(None, Err(RoomError::Internal("close failed".to_owned()))),
+            Err(RoomError::Internal(detail)) if detail == "close failed"
+        ));
     }
 }

@@ -34,9 +34,10 @@ pub async fn subscribe(
     };
     let mut tasks: HashMap<String, (CancellationToken, tokio::task::JoinHandle<()>)> =
         HashMap::new();
-    loop {
+    let disconnect_error = loop {
         let event = tokio::select! {
-            () = stopped.cancelled() => break,
+            biased;
+            () = stopped.cancelled() => break None,
             event = events.recv() => event,
         };
         match event {
@@ -77,10 +78,14 @@ pub async fn subscribe(
                 }
                 frames.remove(&sid);
             }
-            Some(RoomEvent::Disconnected { .. }) | None => break,
-            _ => {}
+            Some(event) => {
+                if let Some(error) = disconnect_from_event(Some(&event)) {
+                    break Some(error);
+                }
+            }
+            None => break disconnect_from_event(None),
         }
-    }
+    };
     for (cancel, _) in tasks.values() {
         cancel.cancel();
     }
@@ -88,7 +93,23 @@ pub async fn subscribe(
         let _ = task.await;
         frames.remove(&sid);
     }
-    room.close().await
+    let close_result = room.close().await;
+    if let Some(error) = disconnect_error {
+        return Err(error);
+    }
+    close_result
+}
+
+fn disconnect_from_event(event: Option<&RoomEvent>) -> Option<livekit::RoomError> {
+    match event {
+        Some(RoomEvent::Disconnected { reason }) => Some(livekit::RoomError::Internal(format!(
+            "LiveKit room disconnected: {reason:?}"
+        ))),
+        None => Some(livekit::RoomError::Internal(
+            "LiveKit room event stream closed".to_owned(),
+        )),
+        _ => None,
+    }
 }
 
 async fn restart_stalled_video(
@@ -225,5 +246,27 @@ async fn report_frame_stall(
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::disconnect_from_event;
+    use livekit::{DisconnectReason, RoomError, RoomEvent};
+
+    #[test]
+    fn room_disconnects_are_returned_as_errors() {
+        let disconnected = RoomEvent::Disconnected {
+            reason: DisconnectReason::JoinFailure,
+        };
+        assert!(matches!(
+            disconnect_from_event(Some(&disconnected)),
+            Some(RoomError::Internal(detail)) if detail == "LiveKit room disconnected: JoinFailure"
+        ));
+        assert!(matches!(
+            disconnect_from_event(None),
+            Some(RoomError::Internal(detail)) if detail == "LiveKit room event stream closed"
+        ));
+        assert!(disconnect_from_event(Some(&RoomEvent::Reconnecting)).is_none());
     }
 }

@@ -293,7 +293,10 @@ async fn publish_track(
         simulcast: false,
         video_encoding: Some(VideoEncoding {
             max_framerate: f64::from(camera.publishing.stream_frame_rate()),
-            max_bitrate: 1_500_000,
+            max_bitrate: camera
+                .publishing
+                .max_bitrate
+                .map_or(1_500_000, |rate| u64::from(rate.get())),
         }),
         frame_metadata_features: metadata_features,
         ..Default::default()

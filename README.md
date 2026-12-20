@@ -117,6 +117,9 @@ The publisher opens the camera once and publishes the same named feed to each
 room. Each room still uses its own encoding and upload. If one room fails, the
 remaining feeds keep running.
 
+Set `--camera-max-bitrate 350000` to cap encoded video at 350 kbps per camera.
+The default ceiling is 1.5 Mbps. Network overhead is additional.
+
 The publisher logs the camera's negotiated mode and publishes the newest
 frame at up to 15 fps by default, without simulcast. Set
 `--camera-width 640 --camera-height 360 --camera-capture-fps 30 --camera-stream-fps 8`

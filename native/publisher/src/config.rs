@@ -114,6 +114,9 @@ pub struct PublishingOptions {
     /// Maximum conversion and publishing frame rate. Defaults to 15 fps.
     #[arg(long = "camera-stream-fps", env = "LIVEKIT_CAMERA_STREAM_FPS")]
     pub stream_frames_per_second: Option<std::num::NonZeroU32>,
+    /// Maximum encoded video bitrate per camera in bits per second (default 1500000).
+    #[arg(long = "camera-max-bitrate", env = "LIVEKIT_CAMERA_MAX_BITRATE")]
+    pub max_bitrate: Option<std::num::NonZeroU32>,
     /// Clockwise rotation of published frames in degrees.
     #[arg(
         long = "camera-rotation",

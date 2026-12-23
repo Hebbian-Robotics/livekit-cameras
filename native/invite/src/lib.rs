@@ -106,9 +106,10 @@ mod tests {
             .0
             .parse::<usize>()?;
         // The white border shifts the matrix by eight pixels at scale four.
-        let module = |x, y| {
-            let (x, y) = (x as i64 - 8, y as i64 - 8);
-            x >= 0 && y >= 0 && svg.contains(&format!("M{x} {y}h"))
+        let module = |x: usize, y: usize| {
+            x.checked_sub(8)
+                .zip(y.checked_sub(8))
+                .is_some_and(|(x, y)| svg.contains(&format!("M{x} {y}h")))
         };
         let dark = |x: usize, y: usize| -> u8 {
             // Sample the center of each four-pixel module square.

@@ -93,7 +93,35 @@ mod tests {
         let svg = String::from_utf8(STANDARD.decode(encoded_svg)?)?;
         assert!(svg.starts_with("<svg"));
         assert!(svg.contains(r#"viewBox="-8 -8"#));
+        assert_eq!(decode_qr_svg(&svg)?.as_deref(), Some(invite.url.as_str()));
         Ok(())
+    }
+
+    /// Rasterize the SVG module matrix and decode it as a camera app would.
+    fn decode_qr_svg(svg: &str) -> Result<Option<String>, Box<dyn std::error::Error>> {
+        let size = svg
+            .split_once("width=\"")
+            .and_then(|(_, rest)| rest.split_once('\"'))
+            .ok_or("missing SVG width")?
+            .0
+            .parse::<usize>()?;
+        // The white border shifts the matrix by eight pixels at scale four.
+        let module = |x, y| {
+            let (x, y) = (x as i64 - 8, y as i64 - 8);
+            x >= 0 && y >= 0 && svg.contains(&format!("M{x} {y}h"))
+        };
+        let dark = |x: usize, y: usize| -> u8 {
+            // Sample the center of each four-pixel module square.
+            let (x, y) = (x / 4 * 4, y / 4 * 4);
+            if module(x, y) { 0 } else { 255 }
+        };
+        let mut image = rqrr::PreparedImage::prepare_from_greyscale(size, size, dark);
+        let grids = image.detect_grids();
+        let [grid] = grids
+            .try_into()
+            .map_err(|_| "expected exactly one QR grid")?;
+        let (_, payload) = grid.decode()?;
+        Ok(Some(payload))
     }
 
     #[test]

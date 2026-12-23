@@ -20,6 +20,21 @@ test("manual setup prefers Stream for camera publishers, including dual-purpose 
   }
 });
 
+test("a token restricted to non-camera sources opens the Room viewer", () => {
+  const screenshareOnly = new UnsecuredJWT({
+    sub: "participant",
+    video: { canPublish: true, canPublishSources: ["screen_share"] },
+  }).encode();
+  const camera = new UnsecuredJWT({
+    sub: "participant",
+    video: { canPublish: true, canPublishSources: ["camera"] },
+  }).encode();
+  expect(viewAfterSetup(readRoomSettings(serverUrl, screenshareOnly))).toBe(
+    "room",
+  );
+  expect(viewAfterSetup(readRoomSettings(serverUrl, camera))).toBe("publish");
+});
+
 test("manual setup requires a usable grant and opens Room viewer for subscribers", () => {
   const restricted = participantToken(false, false);
   const subscriber = participantToken(false, true);

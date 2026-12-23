@@ -326,7 +326,12 @@ struct PublishedTrack {
     diagnostics: PublishingDiagnostics,
 }
 
-fn livekit_frame(
+/// Copy a captured frame into a packed WebRTC buffer with rotation applied to the pixels.
+/// The frame timestamp and user metadata contain the capture time in microseconds.
+///
+/// # Errors
+/// Returns an error if the width or timestamp cannot be represented.
+pub fn livekit_frame(
     frame: &crate::capture::CapturedI420Frame,
     rotation: CameraRotation,
 ) -> Result<VideoFrame<I420Buffer>, PublisherError> {

@@ -119,8 +119,15 @@ outstanding Rust check. Pages deployment verifies the latest main revision.
 ## Code and documentation
 
 Use descriptive names, explicit types and exhaustive variants where practical.
-Test observable outcomes; avoid tests that only repeat third-party behavior.
-Keep camera naming, freshness policy and credentials in the consuming application.
+Keep this repository generic and independent of its consumers: camera naming,
+freshness policy and credentials belong to the consuming application.
+
+Test observable outcomes through the same entry points the application uses;
+avoid tests that only repeat third-party behavior. Check decoded pixels and
+recorder events against independent expectations, and build artifacts and
+formats through the same construction production uses instead of duplicating
+format strings or payloads in the test. When testing a rejected or late event,
+show that the valid path still succeeds.
 
 Follow the [Google developer documentation style guide](https://developers.google.com/style/highlights).
 Keep setup instructions task-focused, use sentence-case headings and descriptive

@@ -190,24 +190,42 @@ mod tests {
 
     #[test]
     fn newer_release_requires_both_verified_platform_assets() -> Result<(), PublisherError> {
-        let mut release = Release::builder();
-        release.version("1.2.3");
         let digest = format!("sha256:{}", "a".repeat(64));
-        let asset = |name| ReleaseAsset::new(name, format!("https://example.invalid/{name}"));
-        release.asset(asset(ARCHIVE).with_digest(&digest));
-        assert!(release_availability(&release.build().map_err(update_error)?, "1.2.2").is_err());
+        let asset = |name: &str, digest: &str| {
+            ReleaseAsset::new(name, format!("https://example.invalid/{name}")).with_digest(digest)
+        };
+        let release = |assets: Vec<ReleaseAsset>| {
+            let mut builder = Release::builder();
+            builder.version("1.2.3");
+            for asset in assets {
+                builder.asset(asset);
+            }
+            builder.build().map_err(update_error)
+        };
 
-        release.asset(asset(CHECKSUM_ASSET).with_digest("sha256:bad"));
-        assert!(release_availability(&release.build().map_err(update_error)?, "1.2.2").is_err());
+        // Each digested asset must verify: a bad or missing digest blocks the update.
+        for assets in [
+            vec![asset(ARCHIVE, &digest)],
+            vec![asset(CHECKSUM_ASSET, &digest)],
+            vec![asset(ARCHIVE, "sha256:bad"), asset(CHECKSUM_ASSET, &digest)],
+            vec![asset(ARCHIVE, &digest), asset(CHECKSUM_ASSET, "sha256:bad")],
+        ] {
+            assert!(
+                release_availability(&release(assets)?, "1.2.2").is_err(),
+                "release missing a verified asset must not be installable"
+            );
+        }
 
-        release.asset(asset(CHECKSUM_ASSET).with_digest(&digest));
-        let release = release.build().map_err(update_error)?;
+        let verified = release(vec![
+            asset(ARCHIVE, &digest),
+            asset(CHECKSUM_ASSET, &digest),
+        ])?;
         assert!(matches!(
-            release_availability(&release, "1.2.2")?,
+            release_availability(&verified, "1.2.2")?,
             Availability::Available { version, .. } if version == "1.2.3"
         ));
         assert!(matches!(
-            release_availability(&release, "1.2.4")?,
+            release_availability(&verified, "1.2.4")?,
             Availability::Current(version) if version == "1.2.3"
         ));
         Ok(())

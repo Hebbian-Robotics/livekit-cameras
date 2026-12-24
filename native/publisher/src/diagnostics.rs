@@ -56,9 +56,7 @@ impl PublishingDiagnostics {
                                 (value != u64::MAX).then(|| Duration::from_micros(value))
                             });
                             let sampled_at = SystemTime::now();
-                            let labels = format!(
-                                r#"{{camera="{name}",publication="{publication_number}"}}"#
-                            );
+                            let labels = metrics_labels(&name, publication_number);
                             let result = tokio::task::spawn_blocking(move || {
                                 write_metrics(&path, &labels, rates, age, sampled_at)
                             })
@@ -165,6 +163,10 @@ fn report_statistics(
     }
     *previous = Some(current);
     rates
+}
+
+fn metrics_labels(name: &str, publication_number: usize) -> String {
+    format!(r#"{{camera="{name}",publication="{publication_number}"}}"#)
 }
 
 fn write_metrics(
@@ -277,7 +279,7 @@ mod tests {
         let mut snapshots = Vec::new();
         for number in [1, 2] {
             let path = directory.path().join(format!("{number}.prom"));
-            let labels = format!(r#"{{camera="front",publication="{number}"}}"#);
+            let labels = metrics_labels("front", number);
             write_metrics(
                 &path,
                 &labels,

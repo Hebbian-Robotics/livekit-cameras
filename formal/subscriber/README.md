@@ -65,3 +65,27 @@ cancelled tasks exit and shutdown empties the store. They give no time bound.
 TLC checks [the model](Subscriber.tla). It cannot establish that the Rust
 implementation follows the model. Cross-room SID collisions, manual producers,
 publication recovery, SDK event ordering and room closure are outside its scope.
+
+## Cancellation during stall recovery
+
+[Recovery.tla](Recovery.tla) follows one publication across two subscriptions.
+In LiveKit 0.13.0, the SDK enables a fresh track before the application handles
+the queued room events. Clones of the publication refer to its current track.
+Joining the previous receiver before starting its replacement therefore
+protects the frame store but cannot prevent this sequence.
+
+1. The previous receiver starts collecting stall diagnostics.
+2. The SDK detaches the first track and attaches an enabled replacement.
+3. The previous receiver pauses the publication. This disables the replacement.
+4. Cancellation interrupts the restart delay and the previous receiver exits.
+5. The new receiver sees a paused publication and skips stall recovery.
+
+With `RestoreOnCancel = FALSE`, TLC finds a violation of
+`ReadyReceiverEnabled`. Checking progress separately shows that the replacement
+can remain disabled forever. Restoring delivery on both exits from the delay
+passes the safety, recovery and shutdown checks across 58 reachable states.
+
+The [configuration](Recovery.cfg) assumes queued events, diagnostics, timers
+and cancellation eventually run. No other component changes enablement.
+`DeliveryRestored` checks the local enabled flag until detach or shutdown.
+Network delivery, publisher muting and frame decoding are outside this model.

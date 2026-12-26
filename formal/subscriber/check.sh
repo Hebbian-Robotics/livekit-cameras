@@ -6,7 +6,7 @@ jar=$(realpath "$TLA2TOOLS")
 cd "$(dirname "$0")"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cp Subscriber.tla Subscriber.cfg "$work/"
+cp Subscriber.tla Subscriber.cfg Recovery.tla Recovery.cfg "$work/"
 cd "$work"
 
 # Require the specific TLC failure for each mutation. Syntax errors, a different
@@ -14,8 +14,8 @@ cd "$work"
 check() {
     local name=$1 expected_status=$2 expected_message=$3 status=0
     shift 3
-    sed "$@" Subscriber.cfg > "$name.cfg"
-    java -XX:+UseParallelGC -Xmx512m -jar "$jar" -config "$name.cfg" Subscriber > "$name.log" 2>&1 || status=$?
+    sed "$@" "$module.cfg" > "$name.cfg"
+    java -XX:+UseParallelGC -Xmx512m -jar "$jar" -config "$name.cfg" "$module" > "$name.log" 2>&1 || status=$?
     if [[ $status != "$expected_status" ]] || ! rg -Fq "$expected_message" "$name.log"; then
         cat "$name.log" >&2
         echo "Unexpected TLC result for $name (exit $status)" >&2
@@ -33,6 +33,7 @@ success='Model checking completed. No error has been found.'
 skip_join='s/JoinBeforeReplace = TRUE/JoinBeforeReplace = FALSE/'
 allow_overlap=(-e "$skip_join" -e 's/ SingleReceiver//')
 
+module=Subscriber
 check subscriber 0 "$success" -e ''
 check join_only 0 "$success" -e 's/GuardPublish = TRUE/GuardPublish = FALSE/' \
     -e 's/GuardDrop = TRUE/GuardDrop = FALSE/'
@@ -44,3 +45,10 @@ check stale_cleanup 12 'Invariant RegistrationIntact is violated' "${allow_overl
     -e 's/GuardDrop = TRUE/GuardDrop = FALSE/'
 check missing_cancellation 13 'Temporal property ShutdownDrains was violated' \
     -e 's/CancelOnShutdown = TRUE/CancelOnShutdown = FALSE/'
+
+module=Recovery
+check balanced_recovery 0 "$success" -e ''
+check abandoned_pause 12 'Invariant ReadyReceiverEnabled is violated' \
+    -e 's/RestoreOnCancel = TRUE/RestoreOnCancel = FALSE/'
+check stalled_replacement 13 'Temporal property DeliveryRestored was violated' \
+    -e 's/RestoreOnCancel = TRUE/RestoreOnCancel = FALSE/' -e 's/ ReadyReceiverEnabled//'

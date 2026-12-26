@@ -195,3 +195,7 @@ async fn report_frame_stall(
         }
     }
 }
+}
+
+#[cfg(all(test, feature = "room-integration"))]
+mod room;

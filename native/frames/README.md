@@ -26,7 +26,14 @@ and join decoding tasks before returning.
 
 `camera_frame` converts decoded I420 video to an upright JPEG using the frame's
 rotation metadata. It does not infer orientation or apply browser mirroring.
-Use `register` and `insert` to supply frames from native capture instead.
+
+For native capture, keep a `FrameWriter` from `frames.register_writer(identity)`
+for the lifetime of the producer. A new registration for the same SID clears the
+image and supersedes the previous writer. Late calls to `writer.publish(image)`
+return `PublishOutcome::Superseded`. Dropping a writer removes only its own
+registration. Producers that manage their own lifetime can still use `register`,
+`insert` and `remove`. The latter two only affect manual registrations.
+
 For callers that supply their own JPEGs, the `camera-frame-store` crate
 provides the same types without a LiveKit dependency. Run its tests with
 `cargo test -p camera-frame-store`.

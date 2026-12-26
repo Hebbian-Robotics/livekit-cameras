@@ -1,0 +1,67 @@
+# Check receiver replacement with TLC
+
+Can a receiver that is still converting a frame corrupt the next receiver's
+snapshot? The subscriber waits for the previous task to exit. The store also
+checks the writer's identity under the same lock as each mutation. This model
+lets you disable each protection independently.
+
+## Run the checks
+
+Use Java 21, Bash, ripgrep and the
+[TLA+ tools 1.8.0 release](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0).
+From the repository root on Linux, run
+
+```sh
+export TLA2TOOLS="$HOME/.cache/tlaplus/v1.8.0/tla2tools.jar"
+mkdir -p "$(dirname "$TLA2TOOLS")"
+curl -fLsS https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar -o "$TLA2TOOLS"
+echo "9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1  $TLA2TOOLS" | sha256sum -c -
+formal/subscriber/check.sh
+```
+
+The script runs TLC in a temporary directory. For each deliberate regression,
+it requires the expected property violation and prints the action trace.
+An unexpected result, including a regression that goes undetected, fails the run.
+
+| Scenario                                               | Expected result with three registrations               |
+| ------------------------------------------------------ | ------------------------------------------------------ |
+| Current subscriber                                     | All properties hold in 44 reachable states             |
+| Join before replacement, both store guards disabled    | All properties hold in 44 states within one subscriber |
+| Skip the join                                          | Two receivers can be live at once                      |
+| Allow overlap and check only store safety and progress | Both writer guards protect the store in 184 states     |
+| Allow overlap and remove the publish guard             | A late image violates `ImageIsCurrent`                 |
+| Allow overlap and remove the drop guard                | Old cleanup violates `RegistrationIntact`              |
+| Shutdown without signalling receivers                  | `ShutdownDrains` can fail indefinitely                 |
+
+For example, TLC found this sequence when the publish guard and join were
+disabled. Receiver 1 registers, receives cancellation, then receiver 2 registers.
+Receiver 1 wins a ready frame in the cancellation race and publishes it into
+receiver 2's slot. A single replacement is enough. Keeping the publish guard
+prevents this write even when both tasks remain live.
+
+## How the model corresponds to Rust
+
+- [Subscriber](../../native/frames/src/subscriber.rs) is modeled for one SID.
+  `Cancel` covers unsubscription and the first step of replacement. `Register`
+  waits for the old receiver to exit when `JoinBeforeReplace` is enabled.
+- [Receiver](../../native/frames/src/receiver.rs) can have one conversion in
+  flight. `BeginConversion` and `Publish` let cancellation interleave with that
+  work. `Exit` includes dropping the writer. `Shutdown` represents the combined
+  cancellation signals from the session and receiver guards.
+- [Frame store](../../native/camera-frame-store/src/lib.rs) compares allocation
+  identity. The model uses a fresh number per registration and zero for absence.
+  `newest` records registration history independently of the store's `owner`,
+  so deleting a replacement can be detected even if no image has arrived.
+
+[Subscriber.cfg](Subscriber.cfg) bounds one subscriber to three registrations
+of one SID. Frame cycles can repeat indefinitely. Increase `MaxRegistrations`
+to explore more replacements. The store stress cases allow a cancelled writer
+to keep attempting conversions until exit, even though Rust exits on
+`Superseded`.
+
+The progress checks assume every conversion eventually finishes and cancellation
+eventually wins if the receiver keeps returning to the select. They check that
+cancelled tasks exit and shutdown empties the store. They give no time bound.
+TLC checks [the model](Subscriber.tla). It cannot establish that the Rust
+implementation follows the model. Cross-room SID collisions, manual producers,
+publication recovery, SDK event ordering and room closure are outside its scope.

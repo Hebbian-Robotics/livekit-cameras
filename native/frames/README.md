@@ -63,3 +63,6 @@ tracks, late arrival, image availability, unsubscription and cancellation cleanu
 The normal workspace suite skips linking the live-room test. It checks
 latest-image replacement, shared readers and all four rotations by decoding the
 resulting JPEG pixels.
+
+See the [TLA+ subscriber model](../../formal/subscriber/README.md) to check
+receiver replacement, late writes and cleanup under cancellation.

@@ -71,13 +71,14 @@ async fn restart_stalled_video(
         publication.mime_type(),
     );
     publication.set_enabled(false);
-    tokio::select! {
+    let elapsed = tokio::select! {
         () = stopped.cancelled() => false,
-        () = tokio::time::sleep(TRACK_REENABLE_DELAY) => {
-            publication.set_enabled(true);
-            true
-        }
-    }
+        () = tokio::time::sleep(TRACK_REENABLE_DELAY) => true,
+    };
+    // A resubscription can attach a replacement to this shared publication
+    // before the old receiver stops. Balance the pause on both exit paths.
+    publication.set_enabled(true);
+    elapsed
 }
 
 async fn receive_video(
@@ -194,7 +195,6 @@ async fn report_frame_stall(
             }
         }
     }
-}
 }
 
 #[cfg(all(test, feature = "room-integration"))]

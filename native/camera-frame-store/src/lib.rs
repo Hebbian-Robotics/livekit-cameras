@@ -32,8 +32,53 @@ pub enum LatestFrame {
     Available(CameraFrame),
 }
 
+// A live writer keeps its allocation alive, so a later generation can never
+// reuse its identity while a delayed write or cleanup is still possible.
 #[derive(Clone)]
+enum Owner {
+    Manual,
+    Scoped(Arc<()>),
+}
+
+impl Owner {
+    fn matches(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Manual, Self::Manual) => true,
+            (Self::Scoped(current), Self::Scoped(candidate)) => Arc::ptr_eq(current, candidate),
+            (Self::Manual, Self::Scoped(_)) | (Self::Scoped(_), Self::Manual) => false,
+        }
+    }
+}
+
+/// Exclusive writer for one registration. Dropping it releases only that registration.
+#[must_use = "dropping the writer unregisters the track"]
+pub struct FrameWriter {
+    frames: CameraFrames,
+    track_sid: String,
+    owner: Owner,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PublishOutcome {
+    Published,
+    Superseded,
+}
+
+impl FrameWriter {
+    #[must_use]
+    pub fn publish(&self, frame: CameraFrame) -> PublishOutcome {
+        self.frames.publish(&self.track_sid, &self.owner, frame)
+    }
+}
+
+impl Drop for FrameWriter {
+    fn drop(&mut self) {
+        self.frames.unregister(&self.track_sid, &self.owner);
+    }
+}
+
 struct TrackFrames {
+    owner: Owner,
     identity: TrackIdentity,
     latest: Option<CameraFrame>,
 }
@@ -45,38 +90,75 @@ pub struct CameraFrames(Arc<RwLock<HashMap<String, TrackFrames>>>);
 impl CameraFrames {
     /// Register a track, replacing any prior generation's image.
     pub fn register(&self, identity: TrackIdentity) {
+        self.replace(identity, Owner::Manual);
+    }
+
+    /// Replace any prior registration and bind the new one to this writer's lifetime.
+    pub fn register_writer(&self, identity: TrackIdentity) -> FrameWriter {
+        let writer = FrameWriter {
+            frames: self.clone(),
+            track_sid: identity.track_sid.clone(),
+            owner: Owner::Scoped(Arc::new(())),
+        };
+        self.replace(identity, writer.owner.clone());
+        writer
+    }
+
+    fn replace(&self, identity: TrackIdentity, owner: Owner) {
         self.0
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(
                 identity.track_sid.clone(),
                 TrackFrames {
+                    owner,
                     identity,
                     latest: None,
                 },
             );
     }
 
-    /// Replace a registered track's latest image. Returns false for an unknown track.
+    /// Update a manual registration. Returns false for unknown or writer-owned tracks.
+    #[expect(
+        clippy::must_use_candidate,
+        reason = "Manual producers can submit best-effort images without acting on registration loss"
+    )]
     pub fn insert(&self, track_sid: &str, frame: CameraFrame) -> bool {
+        self.publish(track_sid, &Owner::Manual, frame) == PublishOutcome::Published
+    }
+
+    fn publish(&self, track_sid: &str, owner: &Owner, frame: CameraFrame) -> PublishOutcome {
         let mut tracks = self
             .0
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(track) = tracks.get_mut(track_sid) {
+        if let Some(track) = tracks
+            .get_mut(track_sid)
+            .filter(|track| track.owner.matches(owner))
+        {
             track.latest = Some(frame);
-            true
+            PublishOutcome::Published
         } else {
-            false
+            PublishOutcome::Superseded
         }
     }
 
-    /// Remove a disconnected track and release its retained image.
+    /// Remove a manual registration. Writer-owned tracks are released by their writer.
     pub fn remove(&self, track_sid: &str) {
-        self.0
+        self.unregister(track_sid, &Owner::Manual);
+    }
+
+    fn unregister(&self, track_sid: &str, owner: &Owner) {
+        let mut tracks = self
+            .0
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(track_sid);
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if tracks
+            .get(track_sid)
+            .is_some_and(|track| track.owner.matches(owner))
+        {
+            tracks.remove(track_sid);
+        }
     }
 
     /// Inspect the latest image without copying its JPEG bytes.
@@ -165,5 +247,29 @@ mod tests {
         ));
         assert!(matches!(frames.latest("track_2"), LatestFrame::Waiting));
         assert_eq!(frames.tracks().len(), 1);
+    }
+
+    #[test]
+    fn replacement_survives_late_publication_and_cleanup() {
+        let frames = CameraFrames::default();
+        let identity = TrackIdentity {
+            participant: "camera".into(),
+            track_sid: "video".into(),
+        };
+        let previous = frames.register_writer(identity.clone());
+        assert_eq!(previous.publish(frame(1)), PublishOutcome::Published);
+        let current = frames.register_writer(identity);
+        assert!(matches!(frames.latest("video"), LatestFrame::Waiting));
+        assert_eq!(current.publish(frame(2)), PublishOutcome::Published);
+        assert_eq!(previous.publish(frame(1)), PublishOutcome::Superseded);
+        drop(previous);
+        assert!(!frames.insert("video", frame(1)));
+        frames.remove("video");
+        assert!(
+            matches!(frames.latest("video"), LatestFrame::Available(image) if image.captured_at_unix_ns == Some(2))
+        );
+        assert_eq!(current.publish(frame(3)), PublishOutcome::Published);
+        drop(current);
+        assert!(matches!(frames.latest("video"), LatestFrame::UnknownTrack));
     }
 }

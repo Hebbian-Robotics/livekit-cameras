@@ -2,69 +2,16 @@
 
 use crate::{CameraError, CapturedFrame, RawCapturedFrame};
 use camera_media::I420Frame;
-use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
 use nokhwa::utils::FrameFormat;
-use std::{
-    ffi::{c_int, c_ulong, c_void},
-    ptr::NonNull,
-    time::Instant,
-};
+use std::time::Instant;
+use turbojpeg::{Colorspace, Decompressor, Subsamp, YuvImage};
 
-const SUBSAMPLING_422: c_int = 1;
-const COLOR_SPACE_YCBCR: c_int = 1;
-
-type Init = unsafe extern "C" fn() -> *mut c_void;
-type Destroy = unsafe extern "C" fn(*mut c_void) -> c_int;
-type ReadHeader = unsafe extern "C" fn(
-    *mut c_void,
-    *const u8,
-    c_ulong,
-    *mut c_int,
-    *mut c_int,
-    *mut c_int,
-    *mut c_int,
-) -> c_int;
-type DecodePlanes = unsafe extern "C" fn(
-    *mut c_void,
-    *const u8,
-    c_ulong,
-    *mut *mut u8,
-    c_int,
-    *mut c_int,
-    c_int,
-    c_int,
-) -> c_int;
-
+#[derive(Default)]
 pub(crate) struct Decoder {
-    initialize: Init,
-    destroy: Destroy,
-    read_header: ReadHeader,
-    decode_planes: DecodePlanes,
     scratch: Vec<u8>,
-    _library: Library,
 }
 
 impl Decoder {
-    pub(crate) fn open() -> Result<Self, libloading::Error> {
-        // SAFETY: Load the system TurboJPEG ABI with local symbol visibility.
-        // Retain the library until after the handle and its function pointers are finished.
-        unsafe {
-            let library = Library::open(Some("libturbojpeg.so.0"), RTLD_LOCAL | RTLD_NOW)?;
-            let initialize = *library.get::<Init>(b"tjInitDecompress\0")?;
-            let destroy = *library.get::<Destroy>(b"tjDestroy\0")?;
-            let read_header = *library.get::<ReadHeader>(b"tjDecompressHeader3\0")?;
-            let decode_planes = *library.get::<DecodePlanes>(b"tjDecompressToYUVPlanes\0")?;
-            Ok(Self {
-                initialize,
-                destroy,
-                read_header,
-                decode_planes,
-                scratch: Vec::new(),
-                _library: library,
-            })
-        }
-    }
-
     pub(crate) fn convert(
         &mut self,
         frame: RawCapturedFrame,
@@ -98,72 +45,41 @@ impl Decoder {
         if width == 0 || height == 0 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return false;
         }
-        let (Ok(expected_width), Ok(expected_height), Ok(length), Ok(output_length)) = (
-            c_int::try_from(width),
-            c_int::try_from(height),
-            c_ulong::try_from(jpeg.len()),
-            camera_media::i420_data_len(width, height),
-        ) else {
+        let Ok(output_length) = camera_media::i420_data_len(width, height) else {
             return false;
         };
-        let Some(pixels) = (width as usize).checked_mul(height as usize) else {
+        // A fresh handle prevents abbreviated frames from inheriting earlier JPEG tables.
+        let Ok(mut decompressor) = Decompressor::new() else {
             return false;
         };
-        let Some(scratch_length) = pixels.checked_mul(2) else {
+        let Ok(header) = decompressor.read_header(jpeg) else {
             return false;
         };
-        // Each frame starts with a fresh handle so abbreviated frames cannot
-        // inherit custom JPEG tables from a previous frame.
-        // SAFETY: The library is still loaded and this call has no arguments.
-        let Some(handle) = NonNull::new(unsafe { (self.initialize)() }) else {
-            return false;
-        };
-        let handle = DecodeHandle {
-            pointer: handle,
-            destroy: self.destroy,
-        };
-        let (mut jpeg_width, mut jpeg_height, mut subsampling, mut colorspace) = (0, 0, 0, 0);
-        // SAFETY: The input slice and each header output remain valid for the call.
-        let header_status = unsafe {
-            (self.read_header)(
-                handle.pointer.as_ptr(),
-                jpeg.as_ptr(),
-                length,
-                &raw mut jpeg_width,
-                &raw mut jpeg_height,
-                &raw mut subsampling,
-                &raw mut colorspace,
-            )
-        };
-        if header_status != 0
-            || (jpeg_width, jpeg_height) != (expected_width, expected_height)
-            || (subsampling, colorspace) != (SUBSAMPLING_422, COLOR_SPACE_YCBCR)
+        if (header.width, header.height) != (width as usize, height as usize)
+            || header.subsamp != Subsamp::Sub2x1
+            || header.colorspace != Colorspace::YCbCr
         {
             return false;
         }
 
-        self.scratch.resize(scratch_length, 0);
-        let (y, chroma) = self.scratch.split_at_mut(pixels);
-        let (u, v) = chroma.split_at_mut(pixels / 2);
-        let mut planes = [y.as_mut_ptr(), u.as_mut_ptr(), v.as_mut_ptr()];
-        let mut strides = [jpeg_width, jpeg_width / 2, jpeg_width / 2];
-        // SAFETY: For even-width 4:2:2, the disjoint planes have width, width/2
-        // and width/2 samples per row, each with exactly jpeg_height rows.
-        let decode_status = unsafe {
-            (self.decode_planes)(
-                handle.pointer.as_ptr(),
-                jpeg.as_ptr(),
-                length,
-                planes.as_mut_ptr(),
-                jpeg_width,
-                strides.as_mut_ptr(),
-                jpeg_height,
-                0,
-            )
+        // Tightly packed 4:2:2 has a full luma plane and two half-width chroma planes.
+        let pixels = header.width * header.height;
+        let Some(scratch_length) = pixels.checked_mul(2) else {
+            return false;
         };
-        if decode_status != 0 {
+        self.scratch.resize(scratch_length, 0);
+        let planar = YuvImage {
+            pixels: self.scratch.as_mut_slice(),
+            width: header.width,
+            height: header.height,
+            align: 1,
+            subsamp: header.subsamp,
+        };
+        if decompressor.decompress_to_yuv(jpeg, planar).is_err() {
             return false;
         }
+        let (y, chroma) = self.scratch.split_at(pixels);
+        let (u, v) = chroma.split_at(pixels / 2);
         output.resize(output_length, 0);
         let (output_y, chroma) = output.split_at_mut(pixels);
         let (output_u, output_v) = chroma.split_at_mut(pixels / 4);
@@ -171,7 +87,7 @@ impl Decoder {
             *normalized = (16 + (219 * u32::from(sample) + 127) / 255) as u8;
         }
         let chroma_width = width as usize / 2;
-        for (source, destination) in [(&*u, output_u), (&*v, output_v)] {
+        for (source, destination) in [(u, output_u), (v, output_v)] {
             for (rows, row) in source
                 .chunks_exact(chroma_width * 2)
                 .zip(destination.chunks_exact_mut(chroma_width))
@@ -184,18 +100,6 @@ impl Decoder {
             }
         }
         true
-    }
-}
-
-struct DecodeHandle {
-    pointer: NonNull<c_void>,
-    destroy: Destroy,
-}
-
-impl Drop for DecodeHandle {
-    fn drop(&mut self) {
-        // SAFETY: This is the owned handle created by tjInitDecompress.
-        unsafe { (self.destroy)(self.pointer.as_ptr()) };
     }
 }
 
@@ -220,14 +124,8 @@ mod tests {
     #[test]
     fn decoder_normalizes_422_then_falls_back_for_unsupported_frames()
     -> Result<(), Box<dyn std::error::Error>> {
-        let Ok(mut decoder) = Decoder::open() else {
-            // Native CI installs TurboJPEG. Local builds also support its absence.
-            assert!(
-                std::env::var_os("CI").is_none(),
-                "install libturbojpeg.so.0"
-            );
-            return Ok(());
-        };
+        let mut decoder = Decoder::default();
+        assert!(decoder.decode(SYNTHETIC_JPEG, 18, 10, &mut Vec::new()));
         let converted = decoder.convert(frame(SYNTHETIC_JPEG, 18, 10), Vec::new())?;
         assert_eq!(converted.captured_at_unix_ns, 123);
         assert_eq!(converted.capture_wait, Duration::from_millis(4));

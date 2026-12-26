@@ -42,7 +42,7 @@ struct CaptureArguments {
 }
 
 /// Run the capture subprocess. On Linux, eligible MJPEG frames use direct decoding
-/// when the optional system `TurboJPEG` library is available.
+/// with the bundled `TurboJPEG` decoder.
 /// Stdout is a binary stream. Diagnostics go to stderr.
 ///
 /// # Errors
@@ -52,25 +52,13 @@ pub fn run(
 ) -> Result<(), CaptureProcessError> {
     let arguments = CaptureArguments::parse_from(arguments);
     #[cfg(target_os = "linux")]
-    match crate::mjpeg::Decoder::open() {
-        Ok(mut decoder) => {
-            return run_with_conversion(arguments, &mut |frame, storage| {
-                decoder.convert(frame, storage)
-            });
-        }
-        Err(error) => {
-            let diagnostic = format!(
-                "Camera {}: TurboJPEG could not load ({error}). Install libturbojpeg0 on Debian or libturbojpeg on Ubuntu.",
-                arguments.name
-            );
-            if std::env::var_os("LIVEKIT_CAMERA_REQUIRE_TURBOJPEG")
-                .is_some_and(|value| value == "1")
-            {
-                return Err(CaptureProcessError::Configuration(diagnostic));
-            }
-            eprintln!("{diagnostic} Using the Rust MJPEG decoder.");
-        }
+    {
+        let mut decoder = crate::mjpeg::Decoder::default();
+        run_with_conversion(arguments, &mut |frame, storage| {
+            decoder.convert(frame, storage)
+        })
     }
+    #[cfg(not(target_os = "linux"))]
     run_with_conversion(arguments, &mut RawCapturedFrame::into_video_reusing)
 }
 

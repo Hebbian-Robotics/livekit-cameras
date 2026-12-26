@@ -23,18 +23,14 @@ Capture uses nokhwa **=0.10.11**. V4L2 on Linux, AVFoundation on macOS and Media
 on Windows are enabled. Windows camera capture requires validation on Windows hardware.
 On Linux, both the embedded capture subprocess and the standalone
 `livekit-camera-capture` helper try to decode even-sized 4:2:2 YCbCr MJPEG
-frames directly into limited-range I420. Install the optional TurboJPEG runtime
-(`libturbojpeg` on Ubuntu or `libturbojpeg0` on Debian) to enable this
-automatically. Only the capture subprocess loads TurboJPEG, with local symbol
-visibility. The Rust decoder remains the fallback for an unavailable library,
-an unsupported frame layout, or a decode failure. JPEG snapshots continue to
-use the Rust decoder, which supplies standard MJPEG Huffman tables for frames
-that omit them.
+frames directly into limited-range I420. Linux builds statically link the bundled
+TurboJPEG decoder. No system TurboJPEG package or runtime configuration is
+needed. Unsupported frame layouts and decode failures fall back to the Rust
+decoder. JPEG snapshots still use the Rust decoder, which supplies standard
+MJPEG Huffman tables for frames that omit them.
 
-Managed Linux camera services can set `LIVEKIT_CAMERA_REQUIRE_TURBOJPEG=1` to
-fail worker startup if the runtime cannot load. Unsupported frames and decode
-failures still use the Rust decoder.
-Linux builds need libclang for the V4L2 bindings (Ubuntu: `libclang-dev`), and GLib development headers for the publisher. macOS requires camera access for the terminal
+Linux builds need CMake and a C compiler for TurboJPEG, NASM for SIMD on x86,
+libclang for the V4L2 bindings (Ubuntu: `libclang-dev`), and GLib development headers for the publisher. macOS requires camera access for the terminal
 running the binary; initialization requests permission before enumeration.
 
 The preferred format is MJPEG, then the closest available resolution to

@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      apple_silicon:
+        description: Use Apple Silicon for macOS checks instead of Intel
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -189,7 +194,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os:
+          - ubuntu-24.04
+          - ${{ inputs.apple_silicon && 'macos-latest' || 'macos-15-intel' }}
+          - windows-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -263,7 +271,24 @@ jobs:
           key: ${{ steps.linux-packages.outputs.cache-key }}
       - name: Install FFmpeg on macOS
         if: runner.os == 'macOS' && needs.changes.outputs.recorder-tests == 'true'
-        run: brew install ffmpeg
+        shell: bash
+        run: |
+          if command -v ffmpeg >/dev/null && ffmpeg -loglevel error -f lavfi -i color=size=16x16 -frames:v 1 -c:v libx264 -f null -; then
+            exit 0
+          fi
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+            brew install ffmpeg
+            exit 0
+          fi
+          # Homebrew lacks Intel bottles. Extract just the static FFmpeg executable.
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 -o ffmpeg.whl \
+            https://files.pythonhosted.org/packages/9a/ba/3fec33193ac1ac28eb1a096d753955fa1db6cb09affc9eb935f3f6abbb2f/imageio_ffmpeg-0.8.2-py3-none-macosx_10_13_x86_64.whl
+          echo 'f9cbd6416cf0238f0e94167d91b3326b22d4588eeae1fd788c2e7cac9fc0c7c5  ffmpeg.whl' | shasum -a 256 -c -
+          mkdir -p ffmpeg-bin
+          unzip -p ffmpeg.whl imageio_ffmpeg/binaries/ffmpeg-macos-x86_64-v9.0.2 > ffmpeg-bin/ffmpeg
+          chmod +x ffmpeg-bin/ffmpeg
+          echo "$RUNNER_TEMP/ffmpeg-bin" >> "$GITHUB_PATH"
       - name: Install FFmpeg on Windows
         if: runner.os == 'Windows' && needs.changes.outputs.recorder-tests == 'true'
         run: choco install ffmpeg -y --no-progress

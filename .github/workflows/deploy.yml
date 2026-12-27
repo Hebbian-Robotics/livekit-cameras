@@ -16,6 +16,8 @@ permissions:
 
 env:
   RUSTUP_TOOLCHAIN: "1.100.1"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 concurrency:
   group: pages-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -23,11 +25,20 @@ concurrency:
 
 jobs:
   changes:
-    runs-on: ubuntu-24.04
+    # Private org members can appear as CONTRIBUTOR. Require a local branch
+    # and let Jog verify write access for the PR author and triggering actors.
+    runs-on: &light_runner >-
+      ${{ !github.event.repository.fork &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            (github.actor == 'dependabot[bot]' || !endsWith(github.actor, '[bot]'))))
+          && 'jog' || 'ubuntu-24.04' }}
     permissions:
       contents: read
       pull-requests: read
     outputs:
+      light_runner: *light_runner
       native: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.native == 'true' }}
       native-packages: ${{ steps.scope.outputs.packages }}
       recorder-tests: ${{ steps.scope.outputs.recorder-tests }}
@@ -38,10 +49,12 @@ jobs:
       docs: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.docs == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push'
         with:
           persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
+        if: github.event_name != 'workflow_dispatch'
         with:
           base: ${{ github.ref }}
           predicate-quantifier: some-with-excludes
@@ -158,7 +171,7 @@ jobs:
   native-policy:
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: &build_runner ${{ needs.changes.outputs.light_runner == 'jog' && 'jog-4vcpu' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -198,7 +211,7 @@ jobs:
           - ubuntu-24.04
           - ${{ inputs.apple_silicon && 'macos-latest' || 'macos-15-intel' }}
           - windows-latest
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-24.04' && needs.changes.outputs.light_runner == 'jog' && 'jog-4vcpu' || matrix.os }}
     timeout-minutes: 30
     env:
       LINUX_NATIVE_PACKAGES: clang-21 libclang-21-dev libglib2.0-dev cmake nasm${{ needs.changes.outputs.recorder-tests == 'true' && ' ffmpeg' || '' }}
@@ -277,21 +290,34 @@ jobs:
             exit 0
           fi
           if [[ "$RUNNER_ARCH" == ARM64 ]]; then
-            brew install ffmpeg
-            exit 0
+            wheel_url=https://files.pythonhosted.org/packages/dc/4d/6dd3d55215c69761ffcdd5042ac761cc8b70f2777f363e0e7850336523d0/imageio_ffmpeg-0.8.2-py3-none-macosx_12_0_arm64.whl
+            checksum=113f7c0b6ea4bbc67005ddb0d8b63ed27a35b01c13c79ea9c459442f627aa4f3
+            executable=ffmpeg-macos-aarch64-v9.0
+          else
+            wheel_url=https://files.pythonhosted.org/packages/9a/ba/3fec33193ac1ac28eb1a096d753955fa1db6cb09affc9eb935f3f6abbb2f/imageio_ffmpeg-0.8.2-py3-none-macosx_10_13_x86_64.whl
+            checksum=f9cbd6416cf0238f0e94167d91b3326b22d4588eeae1fd788c2e7cac9fc0c7c5
+            executable=ffmpeg-macos-x86_64-v9.0.2
           fi
-          # Homebrew lacks Intel bottles. Extract just the static FFmpeg executable.
           cd "$RUNNER_TEMP"
-          curl --fail --silent --show-error --location --retry 3 -o ffmpeg.whl \
-            https://files.pythonhosted.org/packages/9a/ba/3fec33193ac1ac28eb1a096d753955fa1db6cb09affc9eb935f3f6abbb2f/imageio_ffmpeg-0.8.2-py3-none-macosx_10_13_x86_64.whl
-          echo 'f9cbd6416cf0238f0e94167d91b3326b22d4588eeae1fd788c2e7cac9fc0c7c5  ffmpeg.whl' | shasum -a 256 -c -
+          curl --fail --silent --show-error --location --retry 3 -o ffmpeg.whl "$wheel_url"
+          echo "$checksum  ffmpeg.whl" | shasum -a 256 -c -
           mkdir -p ffmpeg-bin
-          unzip -p ffmpeg.whl imageio_ffmpeg/binaries/ffmpeg-macos-x86_64-v9.0.2 > ffmpeg-bin/ffmpeg
+          unzip -p ffmpeg.whl "imageio_ffmpeg/binaries/$executable" > ffmpeg-bin/ffmpeg
           chmod +x ffmpeg-bin/ffmpeg
           echo "$RUNNER_TEMP/ffmpeg-bin" >> "$GITHUB_PATH"
       - name: Install FFmpeg on Windows
         if: runner.os == 'Windows' && needs.changes.outputs.recorder-tests == 'true'
-        run: choco install ffmpeg -y --no-progress
+        shell: pwsh
+        run: |
+          Set-Location $env:RUNNER_TEMP
+          curl.exe --fail --silent --show-error --location --retry 3 -o ffmpeg.whl https://files.pythonhosted.org/packages/d9/07/73b19acba7237928a8199c5526d9370b842bf51db457c4cbe835d7d2b9cd/imageio_ffmpeg-0.8.2-py3-none-win_amd64.whl
+          if ((Get-FileHash ffmpeg.whl -Algorithm SHA256).Hash -ne 'c5d528e1daa9c17c71d7a600c31e1a0983ca739a20dd014159b2b7431b0b1ea7') {
+            throw 'FFmpeg wheel checksum mismatch'
+          }
+          $executable = 'imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v9.0.2.exe'
+          & "$env:SystemRoot/System32/tar.exe" -xf ffmpeg.whl $executable
+          Rename-Item $executable ffmpeg.exe
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP/imageio_ffmpeg/binaries"
       - name: Select Linux compiler
         if: runner.os == 'Linux'
         shell: bash
@@ -343,7 +369,7 @@ jobs:
   validate:
     needs: changes
     if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.docs == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: *build_runner
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -414,7 +440,7 @@ jobs:
     name: CI gate
     if: ${{ always() }}
     needs: [changes, native-policy, native, validate]
-    runs-on: ubuntu-latest
+    runs-on: *light_runner
     timeout-minutes: 5
     steps:
       - name: Require successful CI

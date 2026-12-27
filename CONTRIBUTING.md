@@ -100,14 +100,24 @@ that only change documentation or native code. This ensures a newer push replace
 any older browser deployment it supersedes. Manual workflow runs always run every
 check.
 
+Jog runs trusted Linux x64 checks. GitHub hosts fork checks, ARM builds,
+macOS, Windows, Pages deployment and release uploads.
+Pushes and pull requests use Intel macOS.
+Manual runs can use Apple Silicon. Dev and test builds omit debug symbols
+to reduce the build cache size.
+
 Rust dependency artifacts are cached by platform, compiler/toolchain settings,
 Cargo manifests and lockfile. The native matrix installs the exact Rust version
 specified in the workflow in its own Rustup directory. Compiler variables are set
 before restoring the cache, including Windows' static runtime flag. A separate
 Linux job checks formatting and dependency rules with prebuilt tools. The browser
 job caches pnpm's store. Ubuntu caches the package archives in its current APT
-install plan and reuses matching archives when the plan changes. The native matrix
-installs FFmpeg when the test scope includes `camera-recording`. When the test
+install plan and reuses matching archives when the plan changes.
+
+The native matrix installs FFmpeg when the test scope includes
+`camera-recording`. Windows uses the static executable from a checksum-verified
+imageio-ffmpeg wheel. macOS uses the same approach when the runner
+doesn't have a compatible FFmpeg executable. When the test
 scope includes both cameras and camera-media, Cargo enables both media encoder features
 and runs those tests in the same invocation. Other scopes run the encoder suite
 separately. Main-branch jobs save the native caches, and pull requests can restore them.

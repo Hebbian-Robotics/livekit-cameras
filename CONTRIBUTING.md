@@ -100,7 +100,9 @@ that only change documentation or native code. This ensures a newer push replace
 any older browser deployment it supersedes. Manual workflow runs always run every
 check.
 
-GitHub hosts the native matrix. Pushes and pull requests use Intel macOS.
+Jog runs trusted Linux x64 checks. GitHub hosts fork checks, ARM builds,
+macOS, Windows, Pages deployment and release uploads.
+Pushes and pull requests use Intel macOS.
 Manual runs can use Apple Silicon. Dev and test builds omit debug symbols
 to reduce the build cache size.
 

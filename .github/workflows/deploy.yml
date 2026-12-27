@@ -25,11 +25,21 @@ concurrency:
 
 jobs:
   changes:
-    runs-on: ubuntu-24.04
+    # Jog accepts trusted same-repository pull requests, pushes and manual runs.
+    runs-on: &light_runner >-
+      ${{ !github.event.repository.fork &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id &&
+            (github.actor == 'dependabot[bot]' ||
+             (!endsWith(github.actor, '[bot]') &&
+              contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))))
+          && 'jog' || 'ubuntu-24.04' }}
     permissions:
       contents: read
       pull-requests: read
     outputs:
+      light_runner: *light_runner
       native: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.native == 'true' }}
       native-packages: ${{ steps.scope.outputs.packages }}
       recorder-tests: ${{ steps.scope.outputs.recorder-tests }}
@@ -162,7 +172,7 @@ jobs:
   native-policy:
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: &build_runner ${{ needs.changes.outputs.light_runner == 'jog' && 'jog-4vcpu' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -202,7 +212,7 @@ jobs:
           - ubuntu-24.04
           - ${{ inputs.apple_silicon && 'macos-latest' || 'macos-15-intel' }}
           - windows-latest
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-24.04' && needs.changes.outputs.light_runner == 'jog' && 'jog-4vcpu' || matrix.os }}
     timeout-minutes: 30
     env:
       LINUX_NATIVE_PACKAGES: clang-21 libclang-21-dev libglib2.0-dev cmake nasm${{ needs.changes.outputs.recorder-tests == 'true' && ' ffmpeg' || '' }}
@@ -360,7 +370,7 @@ jobs:
   validate:
     needs: changes
     if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.docs == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: *build_runner
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -431,7 +441,7 @@ jobs:
     name: CI gate
     if: ${{ always() }}
     needs: [changes, native-policy, native, validate]
-    runs-on: ubuntu-latest
+    runs-on: *light_runner
     timeout-minutes: 5
     steps:
       - name: Require successful CI

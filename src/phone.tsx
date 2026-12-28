@@ -166,6 +166,10 @@ export function PhoneCamera({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        <p>
+          To confirm the framing, open Room viewer on a laptop. It shows the
+          stream as the room receives it.
+        </p>
         {orientation !== "automatic" && (
           <p>Keep this tab visible while streaming with manual orientation.</p>
         )}
@@ -213,6 +217,11 @@ export function PhoneCamera({
       <p className="phone-status" role="status">
         {status}
       </p>
+      {cameraState === "idle" && (
+        <p className="phone-hint">
+          Starting asks your browser for camera access. Allow it when prompted.
+        </p>
+      )}
       <Button
         className="stream-button"
         variant={cameraState === "streaming" ? "stop" : "default"}

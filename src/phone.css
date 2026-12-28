@@ -37,7 +37,8 @@
 }
 
 .phone-intro,
-.camera-name {
+.camera-name,
+.phone-hint {
   color: var(--muted-foreground);
   font-size: 14px;
   line-height: 1.45;

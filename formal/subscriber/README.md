@@ -1,6 +1,6 @@
 # Check receiver replacement with TLC
 
-Can a receiver that is still converting a frame corrupt the next receiver's
+Can a receiver that is still preparing a frame corrupt the next receiver's
 snapshot? The subscriber waits for the previous task to exit. The store also
 checks the writer's identity under the same lock as each mutation. This model
 lets you disable each protection independently.
@@ -44,22 +44,25 @@ prevents this write even when both tasks remain live.
 - [Subscriber](../../native/frames/src/subscriber.rs) is modeled for one SID.
   `Cancel` covers unsubscription and the first step of replacement. `Register`
   waits for the old receiver to exit when `JoinBeforeReplace` is enabled.
-- [Receiver](../../native/frames/src/receiver.rs) can have one conversion in
-  flight. `BeginConversion` and `Publish` let cancellation interleave with that
-  work. `Exit` includes dropping the writer. `Shutdown` represents the combined
+- [Receiver](../../native/frames/src/receiver.rs) prepares one decoded frame
+  at a time. `BeginConversion` and `Publish` let cancellation interleave with
+  preparation and publication of the deferred image. `Exit` includes dropping the writer. `Shutdown` represents the combined
   cancellation signals from the session and receiver guards.
 - [Frame store](../../native/camera-frame-store/src/lib.rs) compares allocation
   identity. The model uses a fresh number per registration and zero for absence.
   `newest` records registration history independently of the store's `owner`,
   so deleting a replacement can be detected even if no image has arrived.
+  The model ends at publication. A reader can still be encoding a JPEG when
+  the receiver exits. The store checks registration identity again before
+  caching the result. Rust tests cover this separate race.
 
 [Subscriber.cfg](Subscriber.cfg) bounds one subscriber to three registrations
 of one SID. Frame cycles can repeat indefinitely. Increase `MaxRegistrations`
 to explore more replacements. The store stress cases allow a cancelled writer
-to keep attempting conversions until exit, even though Rust exits on
+to keep attempting publications until exit, even though Rust exits on
 `Superseded`.
 
-The progress checks assume every conversion eventually finishes and cancellation
+The progress checks assume frame preparation eventually finishes and cancellation
 eventually wins if the receiver keeps returning to the select. They check that
 cancelled tasks exit and shutdown empties the store. They give no time bound.
 TLC checks [the model](Subscriber.tla). It cannot establish that the Rust

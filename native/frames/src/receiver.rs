@@ -94,7 +94,6 @@ async fn receive_video(
     } = subscription;
     let mut stream = NativeVideoStream::new(track.rtc_track());
     let mut recovery = Recovery::new(Instant::now());
-    let mut last_jpeg = None;
     loop {
         let frame = tokio::select! {
             () = task_stopped.cancelled() => break,
@@ -107,14 +106,7 @@ async fn receive_video(
                 if delivery(&publication) == Delivery::Paused {
                     continue;
                 }
-                report_frame_stall(
-                    &track,
-                    &camera_name,
-                    &task_sid,
-                    recovery.last_decoded(),
-                    last_jpeg,
-                )
-                .await;
+                report_frame_stall(&track, &camera_name, &task_sid, recovery.last_decoded()).await;
                 // Stats collection can span a mute or the end of a cooldown.
                 match recovery.stalled(Instant::now(), delivery(&publication)) {
                     StallAction::Wait => continue,
@@ -143,26 +135,19 @@ async fn receive_video(
             .and_then(|metadata| metadata.user_timestamp)
             .filter(|timestamp| *timestamp != 0)
             .map(|timestamp| u128::from(timestamp) * 1_000);
-        // One conversion at a time. The SDK retains only the newest waiting frame.
-        let converted = tokio::task::spawn_blocking(move || {
+        let conversion_track = task_sid.clone();
+        let outcome = writer.publish_deferred(received_at, move || {
             camera_frame(
                 &frame.buffer.to_i420(),
                 frame.rotation,
                 timestamp,
                 received_at,
             )
-        })
-        .await;
-        match converted {
-            Ok(Ok(image)) => match writer.publish(image) {
-                PublishOutcome::Published => last_jpeg = Some(Instant::now()),
-                PublishOutcome::Superseded => break,
-            },
-            Ok(Err(error)) => eprintln!("Frame conversion for {task_sid}: {error}"),
-            Err(error) => {
-                eprintln!("Frame conversion task for {task_sid}: {error}");
-                break;
-            }
+            .inspect_err(|error| eprintln!("Frame conversion for {conversion_track}: {error}"))
+            .ok()
+        });
+        if outcome == PublishOutcome::Superseded {
+            break;
         }
     }
     stream.close();
@@ -173,14 +158,10 @@ async fn report_frame_stall(
     camera_name: &str,
     track_sid: &str,
     last_decoded: Option<Instant>,
-    last_jpeg: Option<Instant>,
 ) {
     let now = Instant::now();
     let decoded_age = last_decoded.map(|time| now.duration_since(time));
-    let jpeg_age = last_jpeg.map(|time| now.duration_since(time));
-    eprintln!(
-        "Camera {camera_name} ({track_sid}) frame stall: last decoded age={decoded_age:?}, last JPEG age={jpeg_age:?}"
-    );
+    eprintln!("Camera {camera_name} ({track_sid}) frame stall: last decoded age={decoded_age:?}");
     if let Ok(Ok(stats)) = tokio::time::timeout(Duration::from_secs(1), track.get_stats()).await {
         for entry in stats {
             if let RtcStats::InboundRtp(rtp) = entry {

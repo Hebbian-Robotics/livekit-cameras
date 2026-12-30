@@ -9,5 +9,6 @@ pub use conversion::{FrameError, camera_frame};
 pub use subscriber::subscribe;
 
 pub use camera_frame_store::{
-    CameraFrame, CameraFrames, FrameWriter, LatestFrame, PublishOutcome, TrackIdentity,
+    CameraFrame, CameraFrames, FrameArrival, FrameWriter, LatestFrame, PublishOutcome,
+    TrackIdentity,
 };

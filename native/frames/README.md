@@ -1,8 +1,10 @@
 # Latest camera frames
 
 `livekit-camera-frames` provides the newest received image for model calls and
-other still-image consumers. It keeps one JPEG per registered video track;
-readers share bytes through `Arc`, without consuming the image for other readers.
+other still-image consumers. For each video track it retains the latest decoded
+frame or its encoded JPEG. Readers share JPEG bytes through `Arc`.
+Use `frames.latest_received_at("track SID")` to check arrival time without
+encoding an image.
 
 ```rust,no_run
 use livekit_camera_frames::{CameraFrames, LatestFrame};
@@ -26,13 +28,17 @@ and join decoding tasks before returning.
 
 `camera_frame` converts decoded I420 video to an upright JPEG using the frame's
 rotation metadata. It does not infer orientation or apply browser mirroring.
+On Linux, the bundled TurboJPEG encoder reads unrotated frames directly from
+WebRTC's RGBA buffer. Building it requires CMake and a C compiler, plus NASM
+for SIMD on x86. Other platforms use the Rust JPEG encoder.
 
 For native capture, keep a `FrameWriter` from `frames.register_writer(identity)`
 for the lifetime of the producer. A new registration for the same SID clears the
 image and supersedes the previous writer. Late calls to `writer.publish(image)`
 return `PublishOutcome::Superseded`. Dropping a writer removes only its own
-registration. Producers that manage their own lifetime can still use `register`,
-`insert` and `remove`. The latter two only affect manual registrations.
+registration. Producers that manage their own lifetime can use `register`,
+`insert` and `remove`. To convert a frame only when a reader requests it, use
+`writer.publish_deferred` or `frames.insert_deferred` for manual registrations.
 
 For callers that supply their own JPEGs, the `camera-frame-store` crate
 provides the same types without a LiveKit dependency. Run its tests with
@@ -40,13 +46,15 @@ provides the same types without a LiveKit dependency. Run its tests with
 
 `captured_at_unix_ns` is set only when the publisher supplies a nonzero capture
 timestamp. `received_at` records local arrival on a monotonic clock.
-Conversion errors are logged and the last successful image remains until the
-track ends; callers should reject images that exceed their age limit.
+After a conversion error, `latest()` returns `Waiting` until another frame
+arrives. `latest_arrival()` retains the failed arrival time and reports
+`conversion_failed` so callers can avoid falling back to older tracks.
+Callers should reject images that exceed their age limit.
 
-Conversion runs away from the async executor, with one conversion per track at a
-time. The SDK's latest-frame queue bounds pending video instead of building a
-backlog. This API exposes snapshots; live browser playback should subscribe to
-LiveKit directly.
+The first `latest()` call for a decoded frame converts it synchronously. Call it
+from a blocking worker in async applications. Each track allows one conversion
+at a time. New arrivals replace unread frames without waiting for conversion.
+Live browser playback should subscribe to LiveKit directly.
 
 ## Live-room integration check
 

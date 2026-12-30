@@ -83,16 +83,15 @@ so contributors and portable builds can use their platform defaults.
 
 ## CI scope and caching
 
-Native source, Cargo configuration, lockfiles and workflow changes run the Rust
-matrix on all three operating systems. Pull requests scope the native checks to
-what changed. Capture changes check the capture protocol, cameras and the
-publisher. Changes in `native/camera-media` check every dependent crate. Changes
-in `native/camera-recording` check both the encoder and its LiveKit recorder
-adapter. Changes in `native/camera-frame-store` check both the store and the
-LiveKit frames adapter. Recorder adapter, frames and invite changes check their
-own crate.
-Shared Cargo configuration and workflow changes check the full workspace.
-Main-branch pushes and manual runs always run the full native matrix. Browser
+Native source changes run Rust checks on all three operating systems. On pull
+requests, Linux checks the affected crates and their dependents together. This
+exercises their selected Cargo features without enabling unrelated workspace
+features. On macOS and Windows, changes that build WebRTC check the full
+workspace so Cargo can reuse the dependencies built on `main`. Changes limited
+to the invite and room tools stay scoped on all platforms.
+
+Shared Cargo configuration, lockfiles and workflow changes check the full
+workspace. Main-branch pushes and manual runs always run the full native matrix. Browser
 inputs run lint, tests and a build that includes typechecking. Documentation-only pull requests run link checks
 and Biome without compiling Rust or building the browser app. Every main-branch
 push runs browser validation and prepares a Pages deployment, including pushes

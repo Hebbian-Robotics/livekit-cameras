@@ -120,9 +120,8 @@ jobs:
               - '**/*.md'
               - 'LICENSE*'
               - 'NOTICE*'
-      # Capture changes check the protocol, cameras and the publisher. Media
-      # changes check every dependent. Shared Cargo configuration
-      # and non-pull-request events keep the full workspace scope.
+      # Select changed crates and dependents for scoped checks. Shared Cargo
+      # configuration and non-pull-request events use the full workspace.
       - name: Select native package scope
         id: scope
         env:
@@ -164,7 +163,7 @@ jobs:
               echo "recorder-tests=true"
             fi
             # Selecting cameras enables both encoder features on camera-media.
-            if [[ "$scope" == "--workspace" || ( " $scope " == *" -p camera-media "* && " $scope " == *" -p cameras "* ) ]]; then
+            if [[ " $scope " == *" -p camera-media "* && " $scope " == *" -p cameras "* ]]; then
               echo "media-encoder-tests-in-scope=true"
             fi
           } >> "$GITHUB_OUTPUT"
@@ -214,6 +213,9 @@ jobs:
     runs-on: ${{ matrix.os == 'ubuntu-24.04' && needs.changes.outputs.light_runner == 'jog' && 'jog-4vcpu' || matrix.os }}
     timeout-minutes: 30
     env:
+      # Match main's Cargo features on macOS and Windows to reuse the WebRTC
+      # build. Linux still checks the selected crates in isolation.
+      NATIVE_PACKAGES: ${{ matrix.os != 'ubuntu-24.04' && needs.changes.outputs.webrtc-build == 'true' && '--workspace' || needs.changes.outputs.native-packages }}
       LINUX_NATIVE_PACKAGES: clang-21 libclang-21-dev libglib2.0-dev cmake nasm${{ needs.changes.outputs.recorder-tests == 'true' && ' ffmpeg' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -283,7 +285,7 @@ jobs:
           path: ${{ runner.temp }}/native-apt-archives/*.deb
           key: ${{ steps.linux-packages.outputs.cache-key }}
       - name: Install FFmpeg on macOS
-        if: runner.os == 'macOS' && needs.changes.outputs.recorder-tests == 'true'
+        if: runner.os == 'macOS' && env.NATIVE_PACKAGES == '--workspace'
         shell: bash
         run: |
           if command -v ffmpeg >/dev/null && ffmpeg -loglevel error -f lavfi -i color=size=16x16 -frames:v 1 -c:v libx264 -f null -; then
@@ -306,7 +308,7 @@ jobs:
           chmod +x ffmpeg-bin/ffmpeg
           echo "$RUNNER_TEMP/ffmpeg-bin" >> "$GITHUB_PATH"
       - name: Install FFmpeg on Windows
-        if: runner.os == 'Windows' && needs.changes.outputs.recorder-tests == 'true'
+        if: runner.os == 'Windows' && env.NATIVE_PACKAGES == '--workspace'
         shell: pwsh
         run: |
           Set-Location $env:RUNNER_TEMP
@@ -355,17 +357,15 @@ jobs:
           key: ${{ matrix.os }}
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Pull requests check only the changed crates and their dependents; main
-      # and manual runs keep the full workspace.
       - name: Lint Rust
-        run: cargo clippy --locked --all-targets --all-features ${{ needs.changes.outputs.native-packages }} -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features ${{ env.NATIVE_PACKAGES }} -- -D warnings
       - name: Test media encoders
-        if: needs.changes.outputs.media-encoder-tests-in-scope != 'true'
+        if: env.NATIVE_PACKAGES != '--workspace' && needs.changes.outputs.media-encoder-tests-in-scope != 'true'
         run: cargo test --locked -p camera-media --all-features
       - name: Test native libraries
-        run: cargo test --locked ${{ needs.changes.outputs.native-packages }}
+        run: cargo test --locked ${{ env.NATIVE_PACKAGES }}
       - name: Build native executables
-        run: cargo build --locked ${{ needs.changes.outputs.native-packages }}
+        run: cargo build --locked ${{ env.NATIVE_PACKAGES }}
   validate:
     needs: changes
     if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.docs == 'true'

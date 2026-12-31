@@ -2,7 +2,6 @@
 name = "livekit-camera-frames"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.98"
 license = "MIT"
 publish = false
 description = "Latest-frame camera snapshots from native devices and LiveKit rooms"
@@ -20,7 +19,7 @@ required-features = ["room-integration"]
 [dependencies]
 backon = "1.7.0"
 camera-frame-store = { path = "../camera-frame-store" }
-livekit = { version = "=0.13.0", features = ["rustls-tls-native-roots"] }
+livekit = { version = "=0.15.0", features = ["rustls-tls-native-roots"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "sync", "macros", "time"] }
 tokio-stream = "0.1"

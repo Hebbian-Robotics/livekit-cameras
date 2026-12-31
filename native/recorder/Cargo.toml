@@ -2,7 +2,6 @@
 name = "livekit-camera-recorder"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.98"
 license = "MIT"
 publish = false
 description = "Record LiveKit camera tracks as timestamped H.264 video with FFmpeg"
@@ -13,7 +12,7 @@ categories = ["multimedia::video"]
 [dependencies]
 camera-media = { path = "../camera-media" }
 camera-recording = { path = "../camera-recording" }
-livekit = { version = "=0.13.0", features = ["rustls-tls-native-roots"] }
+livekit = { version = "=0.15.0", features = ["rustls-tls-native-roots"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "sync", "macros"] }
 tokio-stream = "0.1"

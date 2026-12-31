@@ -6,7 +6,7 @@ other people's video out of issues, pull requests and commits.
 
 ## Browser TypeScript
 
-Install Node.js 26 and pnpm, then run:
+Install [Node.js](.nvmrc) and [pnpm](package.json), then run:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -16,10 +16,8 @@ pnpm test
 pnpm build
 ```
 
-`check` runs Biome, Oxc's `tsrs` type checker and Knip. `check:all` also runs native Rust checks and
-requires the native prerequisites below. The lockfile retains the configured
-three-day minimum release age; update dependencies with `pnpm update --latest`
-and review the manifest and lockfile together.
+`pnpm check:all` also runs the [native checks](#native-rust).
+Review `pnpm update --latest` changes against the [release age policy](pnpm-workspace.yaml).
 
 The camera UI uses shadcn/ui with Base UI and Tailwind CSS. Components live in
 `src/components/ui` and theme tokens live in `src/theme.css`. Use
@@ -27,7 +25,8 @@ The camera UI uses shadcn/ui with Base UI and Tailwind CSS. Components live in
 
 ## Native Rust
 
-Install Rust 1.98+. Linux builds need GLib/libclang headers and clang 21 or newer:
+Rustup uses the [workspace toolchain](rust-toolchain.toml).
+Linux builds need GLib/libclang headers and clang 21 or newer:
 
 ```sh
 sudo apt-get install libglib2.0-dev libclang-21-dev clang-21 cmake nasm
@@ -38,22 +37,15 @@ If your distribution does not provide clang 21, use LLVM's
 the `ffmpeg` command with `libx264` available.
 
 ```sh
-cargo install cargo-machete --version 0.10.1 --locked
-cargo install cargo-deny --version 0.22.3 --locked
+cargo install --locked cargo-machete cargo-deny
+bash native/check-architecture.sh
 cargo machete --with-metadata --skip-target-dir
-cargo deny --manifest-path native/cameras/Cargo.toml --config native/cameras/deny.toml --all-features --exclude-dev --locked check bans
-cargo deny --manifest-path native/camera-media/Cargo.toml --config native/camera-media/deny.toml --all-features --exclude-dev --locked check bans
-cargo deny --manifest-path native/frames/Cargo.toml --config native/frames/deny.toml --all-features --exclude-dev --locked check bans
-cargo deny --manifest-path native/camera-recording/Cargo.toml --config native/camera-recording/deny.toml --all-features --exclude-dev --locked check bans
-cargo deny --manifest-path native/recorder/Cargo.toml --config native/recorder/deny.toml --all-features --exclude-dev --locked check bans
-cargo deny --manifest-path native/invite/Cargo.toml --config native/invite/deny.toml --all-features --exclude-dev --locked check bans
-cargo deny --manifest-path native/room/Cargo.toml --config native/room/deny.toml --all-features --exclude-dev --locked check bans
 cargo fmt
 CXX=clang++-21 cargo clippy --workspace --all-targets --all-features -- -D warnings
 CXX=clang++-21 cargo test --workspace
 ```
 
-`CXX` applies to Linux; use the platform compiler elsewhere. On Windows, set
+Set `CXX` on Linux. On Windows, use Git Bash for scripts and set
 `RUSTFLAGS=-C target-feature=+crt-static` to match LiveKit's WebRTC library.
 CI builds and runs non-hardware tests on Linux, macOS and Windows. Report which
 real devices and rooms you tested; CI does not validate hardware encoders or
@@ -81,49 +73,11 @@ Review the resolved signaling version when updating the LiveKit SDK, and verify
 capture backend changes on the OS matrix. Keep linker and sccache choices machine-local
 so contributors and portable builds can use their platform defaults.
 
-## CI scope and caching
+## CI checks
 
-Native source changes run Rust checks on all three operating systems. On pull
-requests, Linux checks the affected crates and their dependents together. This
-exercises their selected Cargo features without enabling unrelated workspace
-features. On macOS and Windows, changes that build WebRTC check the full
-workspace so Cargo can reuse the dependencies built on `main`. Changes limited
-to the invite and room tools stay scoped on all platforms.
-
-Shared Cargo configuration, lockfiles and workflow changes check the full
-workspace. Main-branch pushes and manual runs always run the full native matrix. Browser
-inputs run lint, tests and a build that includes typechecking. Documentation-only pull requests run link checks
-and Biome without compiling Rust or building the browser app. Every main-branch
-push runs browser validation and prepares a Pages deployment, including pushes
-that only change documentation or native code. This ensures a newer push replaces
-any older browser deployment it supersedes. Manual workflow runs always run every
-check.
-
-Jog runs trusted Linux x64 checks. GitHub hosts fork checks, ARM builds,
-macOS, Windows, Pages deployment and release uploads.
-Pushes and pull requests use Intel macOS.
-Manual runs can use Apple Silicon. Dev and test builds omit debug symbols
-to reduce the build cache size.
-
-Rust dependency artifacts are cached by platform, compiler/toolchain settings,
-Cargo manifests and lockfile. The native matrix installs the exact Rust version
-specified in the workflow in its own Rustup directory. Compiler variables are set
-before restoring the cache, including Windows' static runtime flag. A separate
-Linux job checks formatting and dependency rules with prebuilt tools. The browser
-job caches pnpm's store. Ubuntu caches the package archives in its current APT
-install plan and reuses matching archives when the plan changes.
-
-The native matrix installs FFmpeg when the test scope includes
-`camera-recording`. Windows uses the static executable from a checksum-verified
-imageio-ffmpeg wheel. macOS uses the same approach when the runner
-doesn't have a compatible FFmpeg executable. When the test
-scope includes both cameras and camera-media, Cargo enables both media encoder features
-and runs those tests in the same invocation. Other scopes run the encoder suite
-separately. Main-branch jobs save the native caches, and pull requests can restore them.
-A cold run still compiles dependencies, and cached runs still execute tests and
-build the native executables. Superseded pull-request runs are cancelled. Main
-runs finish independently so a later documentation-only push cannot cancel an
-outstanding Rust check. Pages deployment verifies the latest main revision.
+The [validation workflow](.github/workflows/deploy.yml) selects checks by changed
+paths, configures platform caches and publishes Pages. Use a manual run for
+the full matrix or Apple Silicon.
 
 ## Code and documentation
 

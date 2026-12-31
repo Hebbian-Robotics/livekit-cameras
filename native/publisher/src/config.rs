@@ -50,62 +50,6 @@ impl CameraConfiguration {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::num::NonZeroU32;
-
-    #[test]
-    fn capture_preference_and_stream_limit_have_independent_defaults() {
-        for (capture_rate, stream_rate, expected) in [
-            (None, None, (15, 15)),
-            (NonZeroU32::new(30), None, (30, 15)),
-            (None, NonZeroU32::new(8), (15, 8)),
-        ] {
-            let publishing = PublishingOptions {
-                capture: CaptureOptions {
-                    frames_per_second: capture_rate,
-                    ..CaptureOptions::default()
-                },
-                stream_frames_per_second: stream_rate,
-                ..PublishingOptions::default()
-            };
-            assert_eq!(
-                (
-                    publishing.capture.mode().frames_per_second,
-                    publishing.stream_frame_rate()
-                ),
-                expected,
-            );
-        }
-    }
-
-    #[test]
-    fn camera_configuration_validates_selectors_and_preserves_reopen_policy()
-    -> Result<(), PublisherError> {
-        assert!(CameraConfiguration::new("../front".into(), "0".into()).is_err());
-        assert!(CameraConfiguration::new("front".into(), String::new()).is_err());
-
-        let camera =
-            CameraConfiguration::for_device("front".into(), CameraDevice::AvFoundationId(1))?;
-        assert_eq!(camera.device().reopen_policy(), ReopenPolicy::Stop);
-        for selector in ["0", "12", "0002", "99999999999999999999"] {
-            let camera = CameraConfiguration::new("front".into(), selector.into())?;
-            assert_eq!(camera.device().reopen_policy(), ReopenPolicy::Stop);
-        }
-        for selector in [
-            "/dev/video0",
-            "/run/cameras/cam_chest",
-            "/dev/v4l/by-id/usb-camera",
-            "0x123macos",
-        ] {
-            let camera = CameraConfiguration::new("front".into(), selector.into())?;
-            assert_eq!(camera.device().reopen_policy(), ReopenPolicy::Retry);
-        }
-        Ok(())
-    }
-}
-
 /// Video publishing choices shared by native integrations and the CLI.
 #[derive(Clone, Debug, Default, clap::Args)]
 pub struct PublishingOptions {
@@ -190,5 +134,61 @@ impl CameraCodec {
             Self::Vp8 => livekit::options::VideoCodec::VP8,
             Self::H264 => livekit::options::VideoCodec::H264,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroU32;
+
+    #[test]
+    fn capture_preference_and_stream_limit_have_independent_defaults() {
+        for (capture_rate, stream_rate, expected) in [
+            (None, None, (15, 15)),
+            (NonZeroU32::new(30), None, (30, 15)),
+            (None, NonZeroU32::new(8), (15, 8)),
+        ] {
+            let publishing = PublishingOptions {
+                capture: CaptureOptions {
+                    frames_per_second: capture_rate,
+                    ..CaptureOptions::default()
+                },
+                stream_frames_per_second: stream_rate,
+                ..PublishingOptions::default()
+            };
+            assert_eq!(
+                (
+                    publishing.capture.mode().frames_per_second,
+                    publishing.stream_frame_rate()
+                ),
+                expected,
+            );
+        }
+    }
+
+    #[test]
+    fn camera_configuration_validates_selectors_and_preserves_reopen_policy()
+    -> Result<(), PublisherError> {
+        assert!(CameraConfiguration::new("../front".into(), "0".into()).is_err());
+        assert!(CameraConfiguration::new("front".into(), String::new()).is_err());
+
+        let camera =
+            CameraConfiguration::for_device("front".into(), CameraDevice::AvFoundationId(1))?;
+        assert_eq!(camera.device().reopen_policy(), ReopenPolicy::Stop);
+        for selector in ["0", "12", "0002", "99999999999999999999"] {
+            let camera = CameraConfiguration::new("front".into(), selector.into())?;
+            assert_eq!(camera.device().reopen_policy(), ReopenPolicy::Stop);
+        }
+        for selector in [
+            "/dev/video0",
+            "/run/cameras/cam_chest",
+            "/dev/v4l/by-id/usb-camera",
+            "0x123macos",
+        ] {
+            let camera = CameraConfiguration::new("front".into(), selector.into())?;
+            assert_eq!(camera.device().reopen_policy(), ReopenPolicy::Retry);
+        }
+        Ok(())
     }
 }

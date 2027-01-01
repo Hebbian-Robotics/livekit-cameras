@@ -2,30 +2,29 @@ use crate::error::PublisherError;
 pub(crate) use camera_capture_protocol::frame_interval;
 pub use camera_capture_protocol::{CameraDevice, CaptureOptions, ReopenPolicy};
 
+use camera_media::CameraName;
+use std::num::NonZeroU32;
+
+const DEFAULT_STREAM_FPS: NonZeroU32 = NonZeroU32::new(15).expect("positive default frame rate");
+const DEFAULT_MAX_BITRATE: u64 = 1_500_000;
+
 /// A named native camera and the operating-system identifier used to open it.
 #[derive(Clone)]
 pub struct CameraConfiguration {
-    name: String,
+    pub(crate) name: CameraName,
     device: CameraDevice,
     pub publishing: PublishingOptions,
     pub(crate) publication_number: usize,
 }
 
 impl CameraConfiguration {
-    /// Parse a camera name and device identifier at the input boundary.
-    ///
-    /// # Errors
-    /// Returns an error if the name is invalid or the device identifier is empty.
+    /// Reject invalid camera names and empty selectors.
     pub fn new(name: String, device: String) -> Result<Self, PublisherError> {
         Self::for_device(name, CameraDevice::Selector(device))
     }
 
-    /// Configure a named camera using a native device selector.
-    ///
-    /// # Errors
-    /// Returns an error for an invalid name or an empty explicit selector.
     pub fn for_device(name: String, device: CameraDevice) -> Result<Self, PublisherError> {
-        camera_media::validate_camera_name(&name)?;
+        let name = CameraName::try_from(name)?;
         if matches!(&device, CameraDevice::Selector(selector) if selector.is_empty()) {
             return Err(PublisherError::Configuration(
                 "camera device cannot be empty".into(),
@@ -41,7 +40,7 @@ impl CameraConfiguration {
 
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.name
+        self.name.as_str()
     }
 
     #[must_use]
@@ -55,18 +54,24 @@ impl CameraConfiguration {
 pub struct PublishingOptions {
     #[command(flatten)]
     pub capture: CaptureOptions,
-    /// Maximum conversion and publishing frame rate. Defaults to 15 fps.
-    #[arg(long = "camera-stream-fps", env = "LIVEKIT_CAMERA_STREAM_FPS")]
-    pub stream_frames_per_second: Option<std::num::NonZeroU32>,
-    /// Maximum encoded video bitrate per camera in bits per second (default 1500000).
-    #[arg(long = "camera-max-bitrate", env = "LIVEKIT_CAMERA_MAX_BITRATE")]
-    pub max_bitrate: Option<std::num::NonZeroU32>,
+    #[arg(
+        long = "camera-stream-fps",
+        env = "LIVEKIT_CAMERA_STREAM_FPS",
+        help = format!("Maximum conversion and publishing frame rate (default {DEFAULT_STREAM_FPS} fps)")
+    )]
+    pub stream_frames_per_second: Option<NonZeroU32>,
+    #[arg(
+        long = "camera-max-bitrate",
+        env = "LIVEKIT_CAMERA_MAX_BITRATE",
+        help = format!("Maximum encoded video bitrate per camera in bits per second (default {DEFAULT_MAX_BITRATE})")
+    )]
+    pub max_bitrate: Option<NonZeroU32>,
     /// Clockwise rotation of published frames in degrees.
     #[arg(
         long = "camera-rotation",
         env = "LIVEKIT_CAMERA_ROTATION",
         value_enum,
-        default_value = "0"
+        default_value_t
     )]
     pub rotation: CameraRotation,
     /// Read live orientation from a file containing one rotation in degrees.
@@ -77,7 +82,7 @@ pub struct PublishingOptions {
         long = "video-codec",
         env = "LIVEKIT_CAMERA_CODEC",
         value_enum,
-        default_value = "vp8"
+        default_value_t
     )]
     pub codec: CameraCodec,
     /// Report publishing performance every five seconds.
@@ -91,9 +96,13 @@ pub struct PublishingOptions {
 impl PublishingOptions {
     /// The maximum frame rate for decoding and publishing the captured frames.
     #[must_use]
-    pub fn stream_frame_rate(&self) -> u32 {
-        self.stream_frames_per_second
-            .map_or(15, std::num::NonZeroU32::get)
+    pub fn stream_frame_rate(&self) -> NonZeroU32 {
+        self.stream_frames_per_second.unwrap_or(DEFAULT_STREAM_FPS)
+    }
+
+    pub(crate) fn maximum_bitrate(&self) -> u64 {
+        self.max_bitrate
+            .map_or(DEFAULT_MAX_BITRATE, |rate| u64::from(rate.get()))
     }
 }
 
@@ -140,7 +149,6 @@ impl CameraCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::num::NonZeroU32;
 
     #[test]
     fn capture_preference_and_stream_limit_have_independent_defaults() {
@@ -160,7 +168,7 @@ mod tests {
             assert_eq!(
                 (
                     publishing.capture.mode().frames_per_second,
-                    publishing.stream_frame_rate()
+                    publishing.stream_frame_rate().get()
                 ),
                 expected,
             );

@@ -31,9 +31,7 @@ pub enum VideoEvent<'a> {
         encoded: u64,
         timestamp: u64,
     },
-    /// Where a camera's frame times came from. Frames stamped on arrival instead of
-    /// by the publisher bunch together after any delivery stall, so playback shows
-    /// bursts and freezes.
+    /// Arrival timestamps can bunch up after a delivery stall.
     TimestampSources {
         camera: &'a str,
         publisher_stamped: u64,
@@ -49,11 +47,8 @@ pub enum VideoEvent<'a> {
 pub type OutputError = Box<dyn std::error::Error + Send + Sync>;
 
 pub trait VideoOutput: Send + Sync {
-    /// # Errors
-    /// Returns an error when the destination cannot accept the packet.
+    /// Accept an Annex B H.264 packet at its Unix timestamp in nanoseconds.
     fn video(&self, camera: &str, timestamp: u64, packet: Vec<u8>) -> Result<(), OutputError>;
-    /// # Errors
-    /// Returns an error when the destination cannot accept the event.
     fn event(&self, event: VideoEvent<'_>) -> Result<(), OutputError>;
 }
 

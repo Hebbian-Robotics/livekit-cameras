@@ -12,11 +12,11 @@ type RoomToken = {
 
 export type RoomConnection = { serverUrl: string; token: RoomToken };
 
-export type RoomSettings = {
-  serverUrl: string;
-  token: RoomToken;
-  viewerToken?: RoomToken;
-};
+export type RoomSettings = RoomConnection & { viewerToken?: RoomToken };
+
+export function effectiveViewerToken(settings: RoomSettings): RoomToken {
+  return settings.viewerToken ?? settings.token;
+}
 
 function readRoomToken(value: string, label: string): RoomToken {
   let claims: ReturnType<typeof decodeJwt>;
@@ -25,7 +25,7 @@ function readRoomToken(value: string, label: string): RoomToken {
   } catch {
     throw new Error(`Enter a valid ${label}.`);
   }
-  if (!claims.sub?.trim()) {
+  if (typeof claims.sub !== "string" || !claims.sub.trim()) {
     throw new Error(`The ${label} must include a participant identity.`);
   }
   // These claims guide the UI. LiveKit verifies the token and enforces the grants.
@@ -39,7 +39,7 @@ function readRoomToken(value: string, label: string): RoomToken {
     value,
     identity: claims.sub,
     ...(typeof grants?.["room"] === "string" ? { room: grants["room"] } : {}),
-    ...(claims.exp === undefined ? {} : { expiresAt: claims.exp }),
+    ...(typeof claims.exp === "number" ? { expiresAt: claims.exp } : {}),
     canStream:
       grants?.["canPublish"] !== false &&
       (!Array.isArray(publishSources) ||
@@ -68,7 +68,7 @@ export function readRoomSettings(
 
 export function viewAfterSetup(settings: RoomSettings): "publish" | "room" {
   if (settings.token.canStream) return "publish";
-  if ((settings.viewerToken ?? settings.token).canView) return "room";
+  if (effectiveViewerToken(settings).canView) return "room";
   throw new Error(
     "Enter a token that can publish camera video or subscribe to the room.",
   );

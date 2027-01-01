@@ -3,17 +3,15 @@ import { createActor } from "xstate";
 import { phoneCameraMachine } from "../src/phone-camera-machine.js";
 
 test("only the current camera session can finish publishing", () => {
-  let stoppedSessions = 0;
+  let sessionActive = false;
   let finishPublishing!: () => void;
   const camera = createActor(phoneCameraMachine, {
     input: {
       start: (send) => {
-        send({ type: "CAPTURED" });
-        send({ type: "PREPARED" });
-        send({ type: "CONNECTED" });
+        sessionActive = true;
         finishPublishing = () => send({ type: "PUBLISHED" });
         return () => {
-          stoppedSessions++;
+          sessionActive = false;
         };
       },
     },
@@ -21,9 +19,8 @@ test("only the current camera session can finish publishing", () => {
 
   camera.send({ type: "START" });
   const finishOldSession = finishPublishing;
-  expect(stoppedSessions).toBe(0);
   camera.send({ type: "STOP" });
-  expect(stoppedSessions).toBe(1);
+  expect(sessionActive).toBe(false);
   finishOldSession();
   expect(camera.getSnapshot().matches("idle")).toBe(true);
 
@@ -32,6 +29,7 @@ test("only the current camera session can finish publishing", () => {
   expect(camera.getSnapshot().matches({ active: "starting" })).toBe(true);
   finishPublishing();
   expect(camera.getSnapshot().matches({ active: "streaming" })).toBe(true);
+  expect(sessionActive).toBe(true);
   camera.stop();
-  expect(stoppedSessions).toBe(2);
+  expect(sessionActive).toBe(false);
 });

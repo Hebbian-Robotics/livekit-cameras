@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use camera_media::I420Frame;
+use camera_media::{CameraName, I420Frame};
 use camera_recording::{OutputError, RecordingError};
 use livekit::webrtc::video_frame::VideoRotation;
 
@@ -9,6 +9,7 @@ use crate::{RecorderError, VideoEvent, VideoOutput};
 struct RoomOutput(Arc<dyn VideoOutput>);
 
 impl camera_recording::VideoOutput for RoomOutput {
+    /// Accept an Annex B H.264 packet at its Unix timestamp in nanoseconds.
     fn video(&self, camera: &str, timestamp: u64, packet: Vec<u8>) -> Result<(), OutputError> {
         self.0.video(camera, timestamp, packet).map_err(Into::into)
     }
@@ -37,26 +38,28 @@ impl From<RecordingError> for RecorderError {
 pub struct CameraWriter(camera_recording::CameraWriter);
 
 impl CameraWriter {
-    /// Create an encoder for a named camera.
-    ///
-    /// # Errors
-    /// Returns an error if the camera name is invalid.
+    /// Validate the camera name before the first frame starts the encoder.
     pub fn new(
         camera: String,
         hardware: bool,
         archive: Arc<dyn VideoOutput>,
     ) -> Result<Self, RecorderError> {
-        Ok(Self(camera_recording::CameraWriter::new(
+        Ok(Self::for_camera(
+            CameraName::try_from(camera)?,
+            hardware,
+            archive,
+        ))
+    }
+
+    pub fn for_camera(camera: CameraName, hardware: bool, archive: Arc<dyn VideoOutput>) -> Self {
+        Self(camera_recording::CameraWriter::for_camera(
             camera,
             hardware,
             Arc::new(RoomOutput(archive)),
-        )?))
+        ))
     }
 
     /// Encode a frame at its Unix timestamp in nanoseconds.
-    ///
-    /// # Errors
-    /// Returns an encoder or output error.
     pub fn write(
         &mut self,
         frame: &I420Frame,
@@ -73,9 +76,6 @@ impl CameraWriter {
     }
 
     /// Finalize the active segment.
-    ///
-    /// # Errors
-    /// Returns an encoder or output error.
     pub fn finish(&mut self) -> Result<(), RecorderError> {
         Ok(self.0.finish()?)
     }

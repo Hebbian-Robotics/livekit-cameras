@@ -1,3 +1,4 @@
+use camera_media::CameraName;
 use livekit::{
     prelude::LocalVideoTrack,
     webrtc::stats::{OutboundRtpStats, RtcStats},
@@ -22,7 +23,7 @@ pub(crate) struct PublishingDiagnostics {
 
 impl PublishingDiagnostics {
     pub(crate) fn start(
-        name: String,
+        name: CameraName,
         track: LocalVideoTrack,
         enabled: bool,
         metrics_path: Option<PathBuf>,
@@ -56,9 +57,16 @@ impl PublishingDiagnostics {
                                 (value != u64::MAX).then(|| Duration::from_micros(value))
                             });
                             let sampled_at = SystemTime::now();
-                            let labels = metrics_labels(&name, publication_number);
+                            let camera_name = name.clone();
                             let result = tokio::task::spawn_blocking(move || {
-                                write_metrics(&path, &labels, rates, age, sampled_at)
+                                write_metrics(
+                                    &path,
+                                    &camera_name,
+                                    publication_number,
+                                    rates,
+                                    age,
+                                    sampled_at,
+                                )
                             })
                             .await;
                             if let Ok(Err(error)) = result {
@@ -99,7 +107,7 @@ impl PublishingDiagnostics {
 }
 
 fn report_statistics(
-    name: &str,
+    name: &CameraName,
     statistics: &[RtcStats],
     submission_age_us: Option<&AtomicU64>,
     previous: &mut Option<EncodingSnapshot>,
@@ -165,17 +173,15 @@ fn report_statistics(
     rates
 }
 
-fn metrics_labels(name: &str, publication_number: usize) -> String {
-    format!(r#"{{camera="{name}",publication="{publication_number}"}}"#)
-}
-
 fn write_metrics(
     path: &Path,
-    labels: &str,
+    camera_name: &CameraName,
+    publication_number: usize,
     rates: EncodingRates,
     age: Option<Duration>,
     sampled_at: SystemTime,
 ) -> std::io::Result<()> {
+    let labels = format!(r#"{{camera="{camera_name}",publication="{publication_number}"}}"#);
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -264,25 +270,29 @@ struct EncodingRates {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Test assertions fail immediately on unexpected outcomes"
-)]
 mod tests {
     use super::*;
 
     #[test]
-    fn publications_have_distinct_prometheus_label_sets() -> std::io::Result<()> {
+    fn publications_have_distinct_prometheus_label_sets() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let camera = CameraName::try_from("front".to_owned())?;
         let directory = tempfile::tempdir()?;
-        let mut snapshots = Vec::new();
-        for number in [1, 2] {
+        for (number, expected) in [
+            (
+                1,
+                r#"camera_publisher_sent_frames_per_second{camera="front",publication="1"} 11"#,
+            ),
+            (
+                2,
+                r#"camera_publisher_sent_frames_per_second{camera="front",publication="2"} 11"#,
+            ),
+        ] {
             let path = directory.path().join(format!("{number}.prom"));
-            let labels = metrics_labels("front", number);
             write_metrics(
                 &path,
-                &labels,
+                &camera,
+                number,
                 EncodingRates {
                     frames_per_second: 12.0,
                     sent_frames_per_second: 11.0,
@@ -292,19 +302,17 @@ mod tests {
                 None,
                 UNIX_EPOCH + Duration::from_secs(1),
             )?;
-            snapshots.push(std::fs::read_to_string(path)?);
+            assert!(
+                std::fs::read_to_string(path)?
+                    .lines()
+                    .any(|line| line == expected)
+            );
         }
-        assert!(snapshots[0].contains(
-            r#"camera_publisher_sent_frames_per_second{camera="front",publication="1"} 11"#
-        ));
-        assert!(snapshots[1].contains(
-            r#"camera_publisher_sent_frames_per_second{camera="front",publication="2"} 11"#
-        ));
         Ok(())
     }
 
     #[test]
-    fn rates_use_interval_deltas_and_reject_reset_counters() {
+    fn rates_use_interval_deltas_and_reject_reset_counters() -> Result<(), &'static str> {
         let previous = EncodingSnapshot {
             sampled_at: Instant::now(),
             ssrc: 1,
@@ -321,16 +329,24 @@ mod tests {
             bytes: 675_000,
             encode_seconds: 1.15,
         };
-        let rates = current.rates_since(&previous).unwrap();
+        let rates = current
+            .rates_since(&previous)
+            .ok_or("missing interval rates")?;
         assert!((rates.frames_per_second - 15.0).abs() < 1e-9);
+        assert!((rates.sent_frames_per_second - 14.0).abs() < 1e-9);
         assert!((rates.kilobits_per_second - 1000.0).abs() < 1e-9);
-        assert!((rates.encode_ms.unwrap() - 2.0).abs() < 1e-9);
+        assert!((rates.encode_ms.ok_or("missing encode duration")? - 2.0).abs() < 1e-9);
         current.frames = previous.frames;
-        assert!(current.rates_since(&previous).unwrap().encode_ms.is_none());
+        assert!(
+            current
+                .rates_since(&previous)
+                .is_some_and(|rates| rates.encode_ms.is_none())
+        );
         current.frames = 0;
         assert!(current.rates_since(&previous).is_none());
         current.frames = 175;
         current.ssrc = 2;
         assert!(current.rates_since(&previous).is_none());
+        Ok(())
     }
 }

@@ -54,7 +54,7 @@ fn run() -> Result<(), CameraError> {
         }
         Command::Grab { name, out, count } => {
             let device = configured_cameras
-                .get(&name)
+                .get(name.as_str())
                 .map_or(name.as_str(), String::as_str);
             let mut capture = CameraCapture::open(device)?;
             eprintln!("{name}: negotiated {}", capture.format());
@@ -62,11 +62,12 @@ fn run() -> Result<(), CameraError> {
             let mut total_capture_wait = Duration::ZERO;
             let mut total_conversion = Duration::ZERO;
             for frame_index in 0..count {
-                let frame = capture.capture()?;
+                let snapshot = capture.capture()?;
+                let frame = snapshot.video;
                 total_capture_wait += frame.capture_wait;
                 total_conversion += frame.conversion_latency;
                 if frame_index + 1 == count {
-                    std::fs::write(&out, &frame.jpeg)?;
+                    std::fs::write(&out, &snapshot.jpeg)?;
                     println!(
                         "captured_at_unix_ns={} dimensions={}x{} i420_bytes={}",
                         frame.captured_at_unix_ns,

@@ -20,6 +20,7 @@ import { errorMessage } from "./errors.js";
 import { PhoneCamera } from "./phone.js";
 import {
   createRoomConnectionClaims,
+  effectiveViewerToken,
   type RoomSettings,
   readRoomSettings,
   viewAfterSetup,
@@ -118,7 +119,7 @@ function CameraShell({ initialLocation }: { initialLocation: CameraLocation }) {
       ? "Collapse navigation"
       : "Expand navigation";
   const settings = roomSettings.settings;
-  const viewerToken = settings?.viewerToken ?? settings?.token;
+  const viewerToken = settings && effectiveViewerToken(settings);
 
   const saveRoomSettings = useCallback((nextSettings: RoomSettings) => {
     setRoomSettings((previous) => {
@@ -130,8 +131,9 @@ function CameraShell({ initialLocation }: { initialLocation: CameraLocation }) {
         previousSettings?.token.value !== nextSettings.token.value;
       const viewerChanged =
         serverChanged ||
-        (previousSettings?.viewerToken ?? previousSettings?.token)?.value !==
-          (nextSettings.viewerToken ?? nextSettings.token).value;
+        !previousSettings ||
+        effectiveViewerToken(previousSettings).value !==
+          effectiveViewerToken(nextSettings).value;
       return {
         settings: nextSettings,
         streamRevision: previous.streamRevision + Number(streamChanged),

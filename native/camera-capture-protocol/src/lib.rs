@@ -19,11 +19,7 @@ pub struct CaptureMode {
 
 impl Default for CaptureMode {
     fn default() -> Self {
-        Self {
-            width: CAPTURE_WIDTH,
-            height: CAPTURE_HEIGHT,
-            frames_per_second: CAPTURE_FPS,
-        }
+        CaptureOptions::default().mode()
     }
 }
 
@@ -40,7 +36,7 @@ impl CameraDevice {
     pub fn reopen_policy(&self) -> ReopenPolicy {
         match self {
             Self::Selector(device) => ReopenPolicy::for_device(device),
-            // WHY: The outer supervisor can resolve the USB identity again after replugging.
+            // The supervisor resolves the USB identity again after replugging.
             Self::AvFoundationId(_) => ReopenPolicy::Stop,
         }
     }
@@ -61,10 +57,15 @@ pub enum ReopenPolicy {
     Retry,
 }
 
+#[must_use]
+pub fn is_numeric_device_index(selector: &str) -> bool {
+    !selector.is_empty() && selector.bytes().all(|character| character.is_ascii_digit())
+}
+
 impl ReopenPolicy {
     #[must_use]
     pub fn for_device(device: &str) -> Self {
-        if !device.is_empty() && device.bytes().all(|character| character.is_ascii_digit()) {
+        if is_numeric_device_index(device) {
             Self::Stop
         } else {
             Self::Retry
@@ -75,14 +76,23 @@ impl ReopenPolicy {
 /// Overrides for the native capture mode.
 #[derive(Clone, Copy, Debug, Default, clap::Args)]
 pub struct CaptureOptions {
-    /// Preferred camera width in pixels.
-    #[arg(long = "camera-width", env = "LIVEKIT_CAMERA_WIDTH")]
+    #[arg(
+        long = "camera-width",
+        env = "LIVEKIT_CAMERA_WIDTH",
+        help = format!("Preferred camera width in pixels (default {CAPTURE_WIDTH})")
+    )]
     pub width: Option<std::num::NonZeroU32>,
-    /// Preferred camera height in pixels.
-    #[arg(long = "camera-height", env = "LIVEKIT_CAMERA_HEIGHT")]
+    #[arg(
+        long = "camera-height",
+        env = "LIVEKIT_CAMERA_HEIGHT",
+        help = format!("Preferred camera height in pixels (default {CAPTURE_HEIGHT})")
+    )]
     pub height: Option<std::num::NonZeroU32>,
-    /// Preferred native camera frame rate. Defaults to 15 fps.
-    #[arg(long = "camera-capture-fps", env = "LIVEKIT_CAMERA_CAPTURE_FPS")]
+    #[arg(
+        long = "camera-capture-fps",
+        env = "LIVEKIT_CAMERA_CAPTURE_FPS",
+        help = format!("Preferred native camera frame rate (default {CAPTURE_FPS} fps)")
+    )]
     pub frames_per_second: Option<std::num::NonZeroU32>,
 }
 
@@ -103,6 +113,6 @@ impl CaptureOptions {
 
 /// Convert a positive frame rate into its minimum frame interval.
 #[must_use]
-pub fn frame_interval(frames_per_second: u32) -> std::time::Duration {
-    std::time::Duration::from_nanos(1_000_000_000_u64.div_ceil(u64::from(frames_per_second)))
+pub fn frame_interval(frames_per_second: std::num::NonZeroU32) -> std::time::Duration {
+    std::time::Duration::from_nanos(1_000_000_000_u64.div_ceil(u64::from(frames_per_second.get())))
 }

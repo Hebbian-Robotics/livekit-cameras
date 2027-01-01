@@ -203,7 +203,6 @@ mod tests {
             builder.build().map_err(update_error)
         };
 
-        // Each digested asset must verify: a bad or missing digest blocks the update.
         for assets in [
             vec![asset(ARCHIVE, &digest)],
             vec![asset(CHECKSUM_ASSET, &digest)],

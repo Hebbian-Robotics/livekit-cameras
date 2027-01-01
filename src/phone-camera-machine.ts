@@ -1,17 +1,11 @@
 import { fromCallback, setup } from "xstate";
 
-export type CameraSessionEvent =
-  | { type: "FAIL" }
-  | { type: "CAPTURED" }
-  | { type: "PREPARED" }
-  | { type: "CONNECTED" }
-  | { type: "PUBLISHED" };
+export type CameraSessionEvent = { type: "FAIL" } | { type: "PUBLISHED" };
 
 type SessionInput = {
   start: (send: (event: CameraSessionEvent) => void) => () => void;
 };
 
-/** Each entry into active owns one session, including its pending startup. */
 export const phoneCameraMachine = setup({
   types: {} as {
     input: SessionInput;
@@ -24,7 +18,6 @@ export const phoneCameraMachine = setup({
     ),
   },
 }).createMachine({
-  id: "phone-camera",
   initial: "idle",
   context: ({ input }) => input,
   states: {
@@ -34,15 +27,7 @@ export const phoneCameraMachine = setup({
       initial: "starting",
       on: { STOP: "idle", FAIL: "idle" },
       states: {
-        starting: {
-          initial: "capture",
-          states: {
-            capture: { on: { CAPTURED: "prepare" } },
-            prepare: { on: { PREPARED: "connect" } },
-            connect: { on: { CONNECTED: "publish" } },
-            publish: { on: { PUBLISHED: "#phone-camera.active.streaming" } },
-          },
-        },
+        starting: { on: { PUBLISHED: "streaming" } },
         streaming: {},
       },
     },

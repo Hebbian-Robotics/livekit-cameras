@@ -4,9 +4,14 @@ use crate::MediaError;
 /// Odd edges use ceil(width / 2) and ceil(height / 2) chroma dimensions.
 #[derive(Debug, PartialEq, Eq)]
 pub struct I420Frame {
+    layout: I420Layout,
+    data: Vec<u8>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct I420Layout {
     width: u32,
     height: u32,
-    data: Vec<u8>,
     y_length: usize,
     chroma_length: usize,
 }
@@ -18,64 +23,73 @@ pub struct I420Planes<'frame> {
     pub v: &'frame [u8],
 }
 
-/// Luma and chroma plane lengths for nonzero dimensions, rejecting overflow.
-fn plane_lengths(width: u32, height: u32) -> Result<(usize, usize), MediaError> {
-    let width = usize::try_from(width).map_err(|_| MediaError::InvalidFrame)?;
-    let height = usize::try_from(height).map_err(|_| MediaError::InvalidFrame)?;
-    let y_length = width.checked_mul(height).ok_or(MediaError::InvalidFrame)?;
-    let chroma_length = width
-        .div_ceil(2)
-        .checked_mul(height.div_ceil(2))
-        .ok_or(MediaError::InvalidFrame)?;
-    if y_length == 0 {
-        return Err(MediaError::InvalidFrame);
-    }
-    Ok((y_length, chroma_length))
-}
-
-/// The byte length of tightly packed I420 storage for the given dimensions.
-///
-/// # Errors
-/// Returns `InvalidFrame` for zero or overflowing dimensions.
-pub fn i420_data_len(width: u32, height: u32) -> Result<usize, MediaError> {
-    let (y_length, chroma_length) = plane_lengths(width, height)?;
-    packed_length(y_length, chroma_length)
-}
-
-fn packed_length(y_length: usize, chroma_length: usize) -> Result<usize, MediaError> {
-    chroma_length
-        .checked_mul(2)
-        .and_then(|chroma| y_length.checked_add(chroma))
-        .ok_or(MediaError::InvalidFrame)
-}
-
-impl I420Frame {
-    /// Construct a frame from tightly packed Y, U and V storage.
-    ///
-    /// # Errors
-    /// Returns `InvalidFrame` when the dimensions or storage are invalid.
-    pub fn new(width: u32, height: u32, data: Vec<u8>) -> Result<Self, MediaError> {
-        let (y_length, chroma_length) = plane_lengths(width, height)?;
-        if data.len() != packed_length(y_length, chroma_length)? {
+impl I420Layout {
+    fn new(width: u32, height: u32) -> Result<Self, MediaError> {
+        let y_length = usize::try_from(u64::from(width) * u64::from(height))
+            .map_err(|_| MediaError::InvalidFrame)?;
+        if y_length == 0 {
             return Err(MediaError::InvalidFrame);
         }
+        let chroma_length =
+            usize::try_from(u64::from(width.div_ceil(2)) * u64::from(height.div_ceil(2)))
+                .map_err(|_| MediaError::InvalidFrame)?;
         Ok(Self {
             width,
             height,
-            data,
             y_length,
             chroma_length,
         })
     }
 
+    fn packed_length(&self) -> Result<usize, MediaError> {
+        self.chroma_length
+            .checked_mul(2)
+            .and_then(|chroma| self.y_length.checked_add(chroma))
+            .ok_or(MediaError::InvalidFrame)
+    }
+}
+
+/// The byte length of tightly packed I420 storage for nonzero dimensions.
+pub fn i420_data_len(width: u32, height: u32) -> Result<usize, MediaError> {
+    I420Layout::new(width, height)?.packed_length()
+}
+
+impl I420Frame {
+    /// Reject empty dimensions, overflow and storage that is not an exact fit.
+    pub fn new(width: u32, height: u32, data: Vec<u8>) -> Result<Self, MediaError> {
+        let layout = I420Layout::new(width, height)?;
+        if data.len() != layout.packed_length()? {
+            return Err(MediaError::InvalidFrame);
+        }
+        Ok(Self { layout, data })
+    }
+
+    #[cfg(feature = "rgb-to-i420")]
+    pub(super) fn resize_storage(
+        width: u32,
+        height: u32,
+        mut data: Vec<u8>,
+    ) -> Result<Self, MediaError> {
+        let layout = I420Layout::new(width, height)?;
+        data.resize(layout.packed_length()?, 0);
+        Ok(Self { layout, data })
+    }
+
+    #[cfg(feature = "rgb-to-i420")]
+    pub(super) fn planes_mut(&mut self) -> (&mut [u8], &mut [u8], &mut [u8]) {
+        let (y, chroma) = self.data.split_at_mut(self.layout.y_length);
+        let (u, v) = chroma.split_at_mut(self.layout.chroma_length);
+        (y, u, v)
+    }
+
     #[must_use]
     pub fn width(&self) -> u32 {
-        self.width
+        self.layout.width
     }
 
     #[must_use]
     pub fn height(&self) -> u32 {
-        self.height
+        self.layout.height
     }
 
     #[must_use]
@@ -91,8 +105,8 @@ impl I420Frame {
     /// Borrow the Y, U and V planes without copying.
     #[must_use]
     pub fn planes(&self) -> I420Planes<'_> {
-        let (y, chroma) = self.data.split_at(self.y_length);
-        let (u, v) = chroma.split_at(self.chroma_length);
+        let (y, chroma) = self.data.split_at(self.layout.y_length);
+        let (u, v) = chroma.split_at(self.layout.chroma_length);
         I420Planes { y, u, v }
     }
 }

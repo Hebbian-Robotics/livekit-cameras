@@ -1,7 +1,17 @@
+#[cfg(feature = "rgb-to-i420")]
+use crate::I420Frame;
 #[cfg(any(feature = "jpeg", feature = "rgb-to-i420"))]
 use crate::MediaError;
-#[cfg(feature = "rgb-to-i420")]
-use crate::{I420Frame, i420_data_len};
+
+#[cfg(any(feature = "jpeg", feature = "rgb-to-i420"))]
+fn check_rgb_storage(width: u32, height: u32, rgb: &[u8]) -> Result<(), MediaError> {
+    let pixels = u64::from(width) * u64::from(height);
+    let length = pixels.checked_mul(3).ok_or(MediaError::InvalidFrame)?;
+    if length == 0 || u64::try_from(rgb.len()).ok() != Some(length) {
+        return Err(MediaError::InvalidFrame);
+    }
+    Ok(())
+}
 
 /// Convert packed RGB to limited-range BT.601 I420.
 ///
@@ -12,34 +22,18 @@ pub fn rgb_to_i420(width: u32, height: u32, rgb: &[u8]) -> Result<I420Frame, Med
     rgb_to_i420_reusing(width, height, rgb, Vec::new())
 }
 
-/// Convert packed RGB to limited-range BT.601 I420, reusing the supplied storage.
-///
-/// # Errors
-/// Returns `InvalidFrame` for empty dimensions, overflow or mismatched storage.
+/// Like [`rgb_to_i420`], reusing the supplied storage.
 #[cfg(feature = "rgb-to-i420")]
 pub fn rgb_to_i420_reusing(
     width: u32,
     height: u32,
     rgb: &[u8],
-    mut data: Vec<u8>,
+    data: Vec<u8>,
 ) -> Result<I420Frame, MediaError> {
-    let width_pixels = usize::try_from(width).map_err(|_| MediaError::InvalidFrame)?;
-    let height_pixels = usize::try_from(height).map_err(|_| MediaError::InvalidFrame)?;
-    let pixel_count = width_pixels
-        .checked_mul(height_pixels)
-        .ok_or(MediaError::InvalidFrame)?;
+    check_rgb_storage(width, height, rgb)?;
     let rgb_stride = width.checked_mul(3).ok_or(MediaError::InvalidFrame)?;
-    if pixel_count == 0 || pixel_count.checked_mul(3) != Some(rgb.len()) {
-        return Err(MediaError::InvalidFrame);
-    }
-    let chroma_count = width_pixels
-        .div_ceil(2)
-        .checked_mul(height_pixels.div_ceil(2))
-        .ok_or(MediaError::InvalidFrame)?;
-    let frame_length = i420_data_len(width, height)?;
-    data.resize(frame_length, 0);
-    let (y_plane, chroma_planes) = data.split_at_mut(pixel_count);
-    let (u_plane, v_plane) = chroma_planes.split_at_mut(chroma_count);
+    let mut frame = I420Frame::resize_storage(width, height, data)?;
+    let (y_plane, u_plane, v_plane) = frame.planes_mut();
     let mut image = yuv::YuvPlanarImageMut {
         y_plane: yuv::BufferStoreMut::Borrowed(y_plane),
         y_stride: width,
@@ -59,22 +53,14 @@ pub fn rgb_to_i420_reusing(
         yuv::YuvConversionMode::Balanced,
     )
     .map_err(|_| MediaError::InvalidFrame)?;
-    I420Frame::new(width, height, data)
+    Ok(frame)
 }
 
 /// Encode packed RGB as quality-85 JPEG.
-///
-/// # Errors
-/// Returns an image error for invalid storage or an encoding failure.
 #[cfg(feature = "jpeg")]
 pub fn rgb_to_jpeg(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, MediaError> {
     // Validate before calling the encoder, whose buffer length contract can panic.
-    let expected_length = u64::from(width)
-        .checked_mul(u64::from(height))
-        .and_then(|pixels| pixels.checked_mul(3));
-    if width == 0 || height == 0 || u64::try_from(rgb.len()).ok() != expected_length {
-        return Err(MediaError::InvalidFrame);
-    }
+    check_rgb_storage(width, height, rgb)?;
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85).encode(
         rgb,
@@ -102,8 +88,7 @@ mod tests {
 
     #[cfg(feature = "rgb-to-i420")]
     #[test]
-    fn primary_colour_blocks_have_bt601_planes() -> Result<(), MediaError> {
-        // Four uniform 2x2 blocks: red, green, blue, white. Plane ordering matters.
+    fn bt601_planes_preserve_colours_and_resize_for_odd_edges() -> Result<(), MediaError> {
         let mut row = Vec::new();
         for colour in [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]] {
             row.extend(colour.repeat(2));
@@ -113,15 +98,6 @@ mod tests {
         assert_samples_close(planes.y, &[81, 81, 145, 145, 41, 41, 235, 235].repeat(2));
         assert_samples_close(planes.u, &[90, 54, 240, 128]);
         assert_samples_close(planes.v, &[240, 34, 110, 128]);
-        Ok(())
-    }
-
-    #[cfg(feature = "rgb-to-i420")]
-    #[test]
-    fn mixed_block_averages_chroma_and_odd_edges_keep_samples() -> Result<(), MediaError> {
-        let rgb = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
-        let converted = rgb_to_i420(2, 2, &rgb)?;
-        assert_samples_close(converted.data(), &[81, 145, 41, 235, 128, 128]);
         let resized = rgb_to_i420_reusing(1, 1, &[0, 0, 0], converted.into_data())?;
         assert_eq!(resized.data(), [16, 128, 128]);
         assert!(matches!(

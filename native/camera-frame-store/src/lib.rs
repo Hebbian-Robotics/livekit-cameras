@@ -338,6 +338,13 @@ impl CameraFrames {
 mod tests {
     use super::*;
 
+    fn track(track_sid: &str) -> TrackIdentity {
+        TrackIdentity {
+            participant: "camera".into(),
+            track_sid: track_sid.into(),
+        }
+    }
+
     fn frame(timestamp: u128) -> CameraFrame {
         CameraFrame {
             jpeg: Arc::from([1_u8, 2, 3]),
@@ -351,16 +358,12 @@ mod tests {
     #[test]
     fn readers_get_the_newest_shared_image_until_the_track_is_removed() {
         let frames = CameraFrames::default();
-        let identity = TrackIdentity {
-            participant: "camera".into(),
-            track_sid: "track_1".into(),
-        };
         assert!(matches!(
             frames.latest("track_1"),
             LatestFrame::UnknownTrack
         ));
         assert!(!frames.insert("track_1", frame(1)));
-        frames.register(identity.clone());
+        frames.register(track("track_1"));
         assert!(matches!(frames.latest("track_1"), LatestFrame::Waiting));
         assert!(frames.insert("track_1", frame(1)));
         let newest = frame(2);
@@ -374,10 +377,7 @@ mod tests {
         assert_eq!(first_reader.captured_at_unix_ns, Some(2));
         assert!(Arc::ptr_eq(&first_reader.jpeg, &newest.jpeg));
         assert!(Arc::ptr_eq(&second_reader.jpeg, &first_reader.jpeg));
-        frames.register(TrackIdentity {
-            participant: identity.participant.clone(),
-            track_sid: "track_2".into(),
-        });
+        frames.register(track("track_2"));
         frames.remove("track_1");
         assert!(matches!(
             frames.latest("track_1"),
@@ -392,15 +392,9 @@ mod tests {
         let (finished, completion) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let frames = CameraFrames::default();
-            let identity = TrackIdentity {
-                participant: "camera".into(),
-                track_sid: "video".into(),
-            };
+            let identity = track("video");
             let queue = || {
-                let writer = frames.register_writer(TrackIdentity {
-                    participant: "camera".into(),
-                    track_sid: "other".into(),
-                });
+                let writer = frames.register_writer(track("other"));
                 assert!(frames.insert_deferred("video", Instant::now(), move || {
                     drop(writer);
                     panic!("unread image converted")
@@ -415,7 +409,7 @@ mod tests {
             assert!(matches!(frames.latest("other"), LatestFrame::UnknownTrack));
             queue();
             frames.remove("video");
-            assert_eq!(frames.tracks(), [] as [TrackIdentity; 0]);
+            assert_eq!(frames.tracks(), Vec::new());
             finished.send(()).unwrap();
         });
         completion
@@ -426,10 +420,7 @@ mod tests {
     #[test]
     fn unread_frames_are_skipped_and_metadata_never_requires_conversion() {
         let frames = CameraFrames::default();
-        let writer = frames.register_writer(TrackIdentity {
-            participant: "camera".into(),
-            track_sid: "video".into(),
-        });
+        let writer = frames.register_writer(track("video"));
         assert_eq!(frames.latest_received_at("video"), None);
         let first = Instant::now();
         assert_eq!(
@@ -455,10 +446,7 @@ mod tests {
     #[test]
     fn failed_conversion_hides_cached_image_until_next_publication() {
         let frames = CameraFrames::default();
-        let writer = frames.register_writer(TrackIdentity {
-            participant: "camera".into(),
-            track_sid: "video".into(),
-        });
+        let writer = frames.register_writer(track("video"));
         assert_eq!(writer.publish(frame(1)), PublishOutcome::Published);
         let failed_at = Instant::now();
         assert_eq!(
@@ -466,10 +454,10 @@ mod tests {
             PublishOutcome::Published
         );
         assert!(matches!(frames.latest("video"), LatestFrame::Waiting));
-        assert!(matches!(frames.latest("video"), LatestFrame::Waiting));
         let arrival = frames.latest_arrival("video").unwrap();
         assert_eq!(arrival.received_at, failed_at);
         assert!(arrival.conversion_failed);
+        assert!(matches!(frames.latest("video"), LatestFrame::Waiting));
         let next = frame(3);
         assert_eq!(
             writer.publish_deferred(next.received_at, move || Some(next)),
@@ -484,10 +472,7 @@ mod tests {
     #[test]
     fn conversion_does_not_block_or_overwrite_newer_publications() {
         let frames = CameraFrames::default();
-        let identity = TrackIdentity {
-            participant: "camera".into(),
-            track_sid: "video".into(),
-        };
+        let identity = track("video");
         let writer = Arc::new(frames.register_writer(identity.clone()));
         let producer = Arc::downgrade(&writer);
         let first = frame(1);
@@ -529,10 +514,7 @@ mod tests {
     #[test]
     fn replacement_survives_late_publication_and_cleanup() {
         let frames = CameraFrames::default();
-        let identity = TrackIdentity {
-            participant: "camera".into(),
-            track_sid: "video".into(),
-        };
+        let identity = track("video");
         let previous = frames.register_writer(identity.clone());
         assert_eq!(previous.publish(frame(1)), PublishOutcome::Published);
         let current = frames.register_writer(identity);

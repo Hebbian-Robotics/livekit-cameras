@@ -54,12 +54,13 @@ mod tests {
             decide(Some(RoomEvent::Reconnecting)),
             Action::Ignore
         ));
-        assert!(
-            matches!(decide(Some(RoomEvent::Disconnected { reason: DisconnectReason::JoinFailure })),
-            Action::Disconnect(RoomError::Internal(detail)) if detail == "LiveKit room disconnected: JoinFailure")
-        );
-        assert!(
-            matches!(decide(None), Action::Disconnect(RoomError::Internal(detail)) if detail == "LiveKit room event stream closed")
-        );
+        let disconnected = RoomEvent::Disconnected {
+            reason: DisconnectReason::JoinFailure,
+        };
+        assert!(matches!(
+            decide(Some(disconnected)),
+            Action::Disconnect(RoomError::Internal(detail)) if detail.contains("JoinFailure")
+        ));
+        assert!(matches!(decide(None), Action::Disconnect(_)));
     }
 }

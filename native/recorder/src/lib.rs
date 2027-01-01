@@ -9,15 +9,12 @@ pub use video::CameraWriter;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub trait VideoOutput: Send + Sync {
-    /// Choose a stable output name for a participant and track.
+    /// Choose a stable output name or return `None` to skip this track.
     fn camera_name(&self, _participant_identity: &str, track_sid: &str) -> Option<String> {
         Some(track_sid.to_ascii_lowercase())
     }
-    /// # Errors
-    /// Returns an error when the destination cannot accept the packet.
+    /// Accept an Annex B H.264 packet at its Unix timestamp in nanoseconds.
     fn video(&self, camera: &str, timestamp: u64, packet: Vec<u8>) -> Result<(), RecorderError>;
-    /// # Errors
-    /// Returns an error when the destination cannot accept the event.
     fn event(&self, event: VideoEvent<'_>) -> Result<(), RecorderError>;
 }
 

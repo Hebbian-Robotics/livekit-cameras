@@ -32,9 +32,6 @@ pub struct CaptureWorker {
 
 impl CaptureWorker {
     /// Start the capture subprocess for the configured camera.
-    ///
-    /// # Errors
-    /// Returns an error if the current executable or subprocess cannot be started.
     pub fn start(camera: &CameraConfiguration) -> Result<Self, PublisherError> {
         let (frame_sender, frames) = watch::channel(None);
         let mut command = capture_command()?;
@@ -94,10 +91,7 @@ impl CaptureWorker {
         self.finished.cancelled().await;
     }
 
-    /// Stop the capture subprocess and release its resources.
-    ///
-    /// # Errors
-    /// Returns process, pipe or task failures observed during capture or shutdown.
+    /// Stop the subprocess and report any capture or shutdown failure.
     pub async fn stop(mut self) -> Result<(), PublisherError> {
         self.stop_requested.cancel();
         (&mut self.task).await?
@@ -131,9 +125,6 @@ fn capture_command() -> std::io::Result<Command> {
 }
 
 /// Run the private capture entry point in an executable embedding native capture.
-///
-/// # Errors
-/// Returns an error if initialization, capture or writing to the pipe fails.
 #[cfg(feature = "embedded-capture")]
 pub fn run_capture_process() -> Result<(), PublisherError> {
     use cameras::capture_process::CaptureProcessError;
@@ -195,7 +186,6 @@ async fn read_frames(
     .await
     .map_err(|_| PublisherError::CaptureTimeout(FIRST_FRAME_TIMEOUT))??;
     // A first-use permission prompt can remain open until the user answers.
-    // supervise_capture still handles cancellation while waiting.
     read_capture_marker(&mut output, CAPTURE_READY).await?;
     let mut deadline = FIRST_FRAME_TIMEOUT;
     loop {
@@ -321,8 +311,6 @@ mod tests {
     #[tokio::test]
     async fn stalled_capture_is_reaped_after_its_last_complete_frame()
     -> Result<(), Box<dyn std::error::Error>> {
-        // One 1x1 I420 frame followed by the header of a second frame. The child
-        // keeps stdout open, like a camera blocked reading from its device.
         let (mut child, mut input, output) = capture_child("cat; exec sleep 30")?;
         input.write_u8(CAPTURE_INITIALIZING).await?;
         write_first_frame(&mut input, 1).await?;

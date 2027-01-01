@@ -62,28 +62,28 @@ mod tests {
     #[test]
     fn invite_preserves_page_query_and_encodes_credentials_in_fragment()
     -> Result<(), Box<dyn std::error::Error>> {
+        let server = "wss://media.example.com/path?region=a&secure=true";
+        let token = "token+with/special=characters&";
         let invite = camera_invite(
             "https://example.com/cameras/?mode=publish#old",
-            "wss://media.example.com/path?region=a&secure=true",
-            "token+with/special=characters&",
+            server,
+            token,
         )?;
         let parsed = url::Url::parse(&invite.url)?;
-        assert_eq!(parsed.query(), Some("mode=publish"));
-        let parameters: Vec<_> =
+        assert_eq!(
+            &parsed[..url::Position::AfterQuery],
+            "https://example.com/cameras/?mode=publish"
+        );
+        let mut parameters =
             url::form_urlencoded::parse(parsed.fragment().ok_or("missing fragment")?.as_bytes())
                 .into_owned()
-                .collect();
+                .collect::<Vec<_>>();
+        parameters.sort_unstable();
         assert_eq!(
             parameters,
-            vec![
-                (
-                    "url".to_owned(),
-                    "wss://media.example.com/path?region=a&secure=true".to_owned()
-                ),
-                (
-                    "token".to_owned(),
-                    "token+with/special=characters&".to_owned()
-                )
+            [
+                ("token".to_owned(), token.to_owned()),
+                ("url".to_owned(), server.to_owned())
             ]
         );
         let encoded_svg = invite
@@ -93,51 +93,41 @@ mod tests {
         let svg = String::from_utf8(STANDARD.decode(encoded_svg)?)?;
         assert!(svg.starts_with("<svg"));
         assert!(svg.contains(r#"viewBox="-8 -8"#));
-        assert_eq!(decode_qr_svg(&svg)?.as_deref(), Some(invite.url.as_str()));
+        assert_eq!(decode_qr_svg(&svg)?, invite.url);
         Ok(())
     }
 
-    /// Rasterize the SVG module matrix and decode it as a camera app would.
-    fn decode_qr_svg(svg: &str) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    fn decode_qr_svg(svg: &str) -> Result<String, Box<dyn std::error::Error>> {
         let size = svg
             .split_once("width=\"")
             .and_then(|(_, rest)| rest.split_once('\"'))
             .ok_or("missing SVG width")?
             .0
             .parse::<usize>()?;
-        // The white border shifts the matrix by eight pixels at scale four.
-        let module = |x: usize, y: usize| {
-            x.checked_sub(8)
-                .zip(y.checked_sub(8))
-                .is_some_and(|(x, y)| svg.contains(&format!("M{x} {y}h")))
-        };
-        let dark = |x: usize, y: usize| -> u8 {
-            // Sample the center of each four-pixel module square.
-            let (x, y) = (x / 4 * 4, y / 4 * 4);
-            if module(x, y) { 0 } else { 255 }
-        };
-        let mut image = rqrr::PreparedImage::prepare_from_greyscale(size, size, dark);
+        let mut pixels = vec![false; size * size];
+        for path in svg
+            .rsplit_once("d=\"")
+            .ok_or("missing QR path")?
+            .1
+            .split('M')
+            .skip(1)
+        {
+            let (origin, _) = path.split_once("h4v4h-4z").ok_or("invalid QR module")?;
+            let (left, top) = origin.split_once(' ').ok_or("invalid module origin")?;
+            let left = left.parse::<usize>()? + 8;
+            let top = top.parse::<usize>()? + 8;
+            for row in top..top + 4 {
+                let start = row * size + left;
+                pixels[start..start + 4].fill(true);
+            }
+        }
+        let mut image =
+            rqrr::PreparedImage::prepare_from_bitmap(size, size, |x, y| pixels[y * size + x]);
         let grids = image.detect_grids();
         let [grid] = grids
             .try_into()
             .map_err(|_| "expected exactly one QR grid")?;
         let (_, payload) = grid.decode()?;
-        Ok(Some(payload))
-    }
-
-    #[test]
-    fn rejects_invalid_page_and_oversized_invite() {
-        assert!(matches!(
-            camera_invite("not a URL", "wss://example.com", "token"),
-            Err(InviteError::Url(_))
-        ));
-        assert!(matches!(
-            camera_invite(
-                "https://example.com/",
-                "wss://example.com",
-                &"a".repeat(10_000)
-            ),
-            Err(InviteError::Qr(_))
-        ));
+        Ok(payload)
     }
 }

@@ -13,4 +13,4 @@ pub use conversion::rgb_to_jpeg;
 pub use conversion::{rgb_to_i420, rgb_to_i420_reusing};
 pub use error::MediaError;
 pub use frame::{I420Frame, I420Planes, i420_data_len};
-pub use name::validate_camera_name;
+pub use name::{CameraName, validate_camera_name};

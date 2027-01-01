@@ -9,9 +9,6 @@ use tokio_util::sync::CancellationToken;
 
 /// Subscribe to room video until cancelled or disconnected. The caller owns retries.
 /// Tracks are removed and decoder tasks joined before returning.
-///
-/// # Errors
-/// Returns a room connection or shutdown error.
 pub async fn subscribe(
     url: &str,
     token: &str,

@@ -8,7 +8,7 @@ describe("phone camera rotation", () => {
     ["180", 1280, 720],
     ["270", 720, 1280],
   ] as const)(
-    "swaps the frame dimensions at %s degrees",
+    "sizes the output frame at %s degrees",
     (angle, width, height) => {
       expect(orientedFrameSize(1280, 720, angle)).toEqual({ width, height });
     },

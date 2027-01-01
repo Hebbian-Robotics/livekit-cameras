@@ -1,43 +1,70 @@
 import { UnsecuredJWT } from "jose";
 import { expect, test } from "vitest";
-import { readRoomSettings, viewAfterSetup } from "../src/room-connection.js";
+import {
+  createRoomConnectionClaims,
+  readRoomSettings,
+  viewAfterSetup,
+} from "../src/room-connection.js";
 
 const serverUrl = "wss://example.livekit.cloud";
-function participantToken(canPublish: boolean, canSubscribe: boolean) {
-  return new UnsecuredJWT({
-    sub: "participant",
-    video: { canPublish, canSubscribe },
-  }).encode();
+function participantToken(video: {
+  canPublish: boolean;
+  canSubscribe?: boolean;
+  canPublishSources?: readonly string[];
+}) {
+  return new UnsecuredJWT({ sub: "participant", video }).encode();
 }
 
-test("manual setup prefers Stream for camera publishers, including dual-purpose tokens", () => {
-  for (const canSubscribe of [false, true]) {
-    const settings = readRoomSettings(
-      serverUrl,
-      participantToken(true, canSubscribe),
-    );
-    expect(viewAfterSetup(settings)).toBe("publish");
+test("setup permits unencrypted WebSockets only on loopback", () => {
+  const token = participantToken({ canPublish: true });
+  for (const address of [
+    "wss://example.livekit.cloud/camera",
+    "ws://127.0.0.1:7880/",
+    "ws://localhost:7880/camera",
+    "ws://[::1]:7880/",
+  ]) {
+    expect(readRoomSettings(address, token).serverUrl).toBe(address);
+  }
+  for (const address of [
+    "ws://example.com",
+    "ws://localhost.example.com",
+    "http://127.0.0.1:7880",
+  ]) {
+    expect(() => readRoomSettings(address, token)).toThrow(/wss:/);
   }
 });
 
-test("a token restricted to non-camera sources opens the Room viewer", () => {
-  const screenshareOnly = new UnsecuredJWT({
-    sub: "participant",
-    video: { canPublish: true, canPublishSources: ["screen_share"] },
-  }).encode();
-  const camera = new UnsecuredJWT({
-    sub: "participant",
-    video: { canPublish: true, canPublishSources: ["camera"] },
-  }).encode();
-  expect(viewAfterSetup(readRoomSettings(serverUrl, screenshareOnly))).toBe(
-    "room",
-  );
-  expect(viewAfterSetup(readRoomSettings(serverUrl, camera))).toBe("publish");
+test("equivalent server addresses cannot claim the same participant twice", () => {
+  const claim = createRoomConnectionClaims();
+  const token = participantToken({ canPublish: true });
+  const release = claim(readRoomSettings(serverUrl, token));
+  const sameParticipant = readRoomSettings(`${serverUrl}/`, token);
+  expect(claim(sameParticipant)).toBeUndefined();
+  release?.();
+  expect(claim(sameParticipant)).toBeDefined();
 });
 
-test("manual setup requires a usable grant and opens Room viewer for subscribers", () => {
-  const restricted = participantToken(false, false);
-  const subscriber = participantToken(false, true);
+test("setup prefers Stream when the token allows camera publication", () => {
+  for (const [grants, expectedView] of [
+    [{ canPublish: true, canSubscribe: false }, "publish"],
+    [{ canPublish: true, canSubscribe: true }, "publish"],
+    [{ canPublish: true, canPublishSources: ["camera"] }, "publish"],
+    [{ canPublish: true, canPublishSources: ["screen_share"] }, "room"],
+  ] as const) {
+    const settings = readRoomSettings(serverUrl, participantToken(grants));
+    expect(viewAfterSetup(settings)).toBe(expectedView);
+  }
+});
+
+test("setup requires a usable grant and accepts a separate viewer token", () => {
+  const restricted = participantToken({
+    canPublish: false,
+    canSubscribe: false,
+  });
+  const subscriber = participantToken({
+    canPublish: false,
+    canSubscribe: true,
+  });
   expect(() => viewAfterSetup(readRoomSettings(serverUrl, restricted))).toThrow(
     /publish camera video or subscribe/,
   );

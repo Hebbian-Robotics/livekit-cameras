@@ -6,9 +6,8 @@ export function phoneStartError(
   error: unknown,
   stage: PhoneStartStage,
   inviteExpiry: number | undefined,
-  now = Date.now() / 1000,
 ): string {
-  if (inviteExpiry !== undefined && now >= inviteExpiry) {
+  if (inviteExpiry !== undefined && Date.now() / 1000 >= inviteExpiry) {
     return "This camera link has expired. Ask your token issuer for a new camera link. If it is new, check your device's date and time.";
   }
   const name = error instanceof Error ? error.name : "";

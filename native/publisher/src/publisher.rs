@@ -1,10 +1,10 @@
-use crate::config::CameraRotation;
 use crate::{
     capture::{CaptureWorker, CapturedI420Frame},
-    config::{CameraConfiguration, frame_interval},
+    config::{CameraConfiguration, CameraRotation, frame_interval},
     diagnostics::PublishingDiagnostics,
     error::PublisherError,
 };
+use clap::ValueEnum;
 use livekit::{
     Room, RoomEvent, RoomOptions,
     options::{FrameMetadataFeatures, TrackPublishOptions, VideoEncoding},
@@ -31,9 +31,6 @@ pub enum PublicationEvent {
 }
 
 /// Publish one camera using an already issued room access token.
-///
-/// # Errors
-/// Returns connection, capture, publication or shutdown failures.
 pub async fn publish_camera(
     camera: CameraConfiguration,
     server_url: &str,
@@ -45,12 +42,8 @@ pub async fn publish_camera(
 
 /// Publish one native capture into rooms hosted on the same `LiveKit` server.
 ///
-/// Each token authorizes a separate room connection. Each room encodes and
-/// sends its own track, while all rooms share the same capture worker.
-///
-/// # Errors
-/// Returns invalid configuration, capture failures, or the first publication
-/// error after the remaining room connections stop.
+/// A failed room leaves the other rooms running. The first failure is returned
+/// once all rooms stop. Each room encodes its own track from the shared worker.
 pub async fn publish_camera_to_rooms(
     camera: CameraConfiguration,
     server_url: &str,
@@ -148,9 +141,6 @@ async fn publish_to_rooms(
 }
 
 /// Publish frames from an existing capture worker for one room connection.
-///
-/// # Errors
-/// Returns room connection, publication or shutdown failures.
 pub async fn publish_camera_frames(
     camera: &CameraConfiguration,
     server_url: &str,
@@ -168,7 +158,6 @@ pub async fn publish_camera_frames(
     let publication_result =
         publish_frames(camera, &room, &mut events, &mut frames, &stopped, observe).await;
     let disconnect_result = room.close().await;
-    // Closing is attempted even after capture or publication fails.
     publication_result?;
     disconnect_result?;
     Ok(())
@@ -184,8 +173,7 @@ async fn publish_frames(
 ) -> Result<(), PublisherError> {
     let participant = room.local_participant();
     let mut publication: Option<PublishedTrack> = None;
-    let maximum_frames_per_second = camera.publishing.stream_frame_rate();
-    let publish_interval = frame_interval(maximum_frames_per_second);
+    let publish_interval = frame_interval(camera.publishing.stream_frame_rate());
     let mut next_publish_at = Instant::now();
     let mut rotation = camera.publishing.rotation;
     let mut next_rotation_read = next_publish_at;
@@ -263,17 +251,7 @@ async fn read_rotation(path: &Path) -> Option<CameraRotation> {
     if file.take(16).read_to_string(&mut text).await.ok()? == 16 {
         return None;
     }
-    parse_rotation(&text)
-}
-
-fn parse_rotation(text: &str) -> Option<CameraRotation> {
-    match text.trim() {
-        "0" => Some(CameraRotation::Degrees0),
-        "90" => Some(CameraRotation::Degrees90),
-        "180" => Some(CameraRotation::Degrees180),
-        "270" => Some(CameraRotation::Degrees270),
-        _ => None,
-    }
+    CameraRotation::from_str(text.trim(), false).ok()
 }
 
 async fn publish_track(
@@ -292,11 +270,8 @@ async fn publish_track(
         video_codec: camera.publishing.codec.livekit_codec(),
         simulcast: false,
         video_encoding: Some(VideoEncoding {
-            max_framerate: f64::from(camera.publishing.stream_frame_rate()),
-            max_bitrate: camera
-                .publishing
-                .max_bitrate
-                .map_or(1_500_000, |rate| u64::from(rate.get())),
+            max_framerate: f64::from(camera.publishing.stream_frame_rate().get()),
+            max_bitrate: camera.publishing.maximum_bitrate(),
         }),
         frame_metadata_features: metadata_features,
         ..Default::default()
@@ -310,7 +285,7 @@ async fn publish_track(
         track: track.clone(),
         dimensions,
         diagnostics: PublishingDiagnostics::start(
-            name.to_owned(),
+            camera.name.clone(),
             track,
             camera.publishing.diagnostics,
             camera.publishing.metrics_file.clone(),
@@ -328,18 +303,14 @@ struct PublishedTrack {
 
 /// Copy a captured frame into a packed WebRTC buffer with rotation applied to the pixels.
 /// The frame timestamp and user metadata contain the capture time in microseconds.
-///
-/// # Errors
-/// Returns an error if the width or timestamp cannot be represented.
 pub fn livekit_frame(
-    frame: &crate::capture::CapturedI420Frame,
+    frame: &CapturedI420Frame,
     rotation: CameraRotation,
 ) -> Result<VideoFrame<I420Buffer>, PublisherError> {
     let planes = frame.i420.planes();
     let source_width = usize::try_from(frame.i420.width())
         .map_err(|_| PublisherError::Configuration("unsupported frame width".into()))?;
     let (width, height) = rotation.dimensions(frame.i420.width(), frame.i420.height());
-    // Explicit packed strides match the shared I420 plane layout.
     let mut buffer =
         I420Buffer::with_strides(width, height, width, width.div_ceil(2), width.div_ceil(2));
     let (target_y, target_u, target_v) = buffer.data_mut();
@@ -394,30 +365,50 @@ fn copy_plane(target: &mut [u8], source: &[u8], width: usize, rotation: CameraRo
 
 #[cfg(test)]
 mod tests {
-    use super::{CameraRotation, PublisherError, copy_plane, parse_rotation, publishing_tokens};
+    use super::{
+        CapturedI420Frame, PublisherError, VideoRotation, livekit_frame, publishing_tokens,
+        read_rotation,
+    };
+    use camera_media::I420Frame;
+    use livekit::webrtc::video_frame::VideoBuffer;
 
-    #[test]
-    fn live_rotation_accepts_only_supported_angles() {
-        assert_eq!(parse_rotation("270\n"), Some(CameraRotation::Degrees270));
-        assert_eq!(parse_rotation("180"), Some(CameraRotation::Degrees180));
-        assert_eq!(parse_rotation("0 90"), None);
-        assert_eq!(parse_rotation("45"), None);
-    }
-
-    #[test]
-    fn a_non_square_plane_rotates_clockwise_at_each_orientation() {
-        let source = [1, 2, 3, 4, 5, 6];
-        for (rotation, dimensions, expected) in [
-            (CameraRotation::Degrees0, (3, 2), [1, 2, 3, 4, 5, 6]),
-            (CameraRotation::Degrees90, (2, 3), [4, 1, 5, 2, 6, 3]),
-            (CameraRotation::Degrees180, (3, 2), [6, 5, 4, 3, 2, 1]),
-            (CameraRotation::Degrees270, (2, 3), [3, 6, 2, 5, 1, 4]),
-        ] {
-            let mut target = [0; 6];
-            assert_eq!(rotation.dimensions(3, 2), dimensions);
-            copy_plane(&mut target, &source, 3, rotation);
-            assert_eq!(target, expected);
+    #[tokio::test]
+    async fn live_rotation_applies_to_all_planes_before_publication()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("rotation");
+        let captured = CapturedI420Frame {
+            captured_at_unix_ns: 123_456,
+            i420: I420Frame::new(3, 2, (1..=10).collect())?,
+        };
+        for invalid in ["0 90", "45"] {
+            std::fs::write(&path, invalid)?;
+            assert!(read_rotation(&path).await.is_none());
         }
+        for (degrees, dimensions, expected_y, expected_u, expected_v) in [
+            ("0", (3, 2), [1, 2, 3, 4, 5, 6], [7, 8], [9, 10]),
+            ("90", (2, 3), [4, 1, 5, 2, 6, 3], [7, 8], [9, 10]),
+            ("180", (3, 2), [6, 5, 4, 3, 2, 1], [8, 7], [10, 9]),
+            ("270\n", (2, 3), [3, 6, 2, 5, 1, 4], [8, 7], [10, 9]),
+        ] {
+            std::fs::write(&path, degrees)?;
+            let rotation = read_rotation(&path).await.ok_or("missing rotation")?;
+            let frame = livekit_frame(&captured, rotation)?;
+            assert_eq!((frame.buffer.width(), frame.buffer.height()), dimensions);
+            let (luma, chroma_u, chroma_v) = frame.buffer.data();
+            assert_eq!(luma, expected_y);
+            assert_eq!(chroma_u, expected_u);
+            assert_eq!(chroma_v, expected_v);
+            assert_eq!(frame.rotation, VideoRotation::VideoRotation0);
+            assert_eq!(frame.timestamp_us, 123);
+            assert_eq!(
+                frame
+                    .frame_metadata
+                    .and_then(|metadata| metadata.user_timestamp),
+                Some(123)
+            );
+        }
+        Ok(())
     }
 
     #[test]

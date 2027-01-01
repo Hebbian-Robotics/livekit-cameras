@@ -70,6 +70,11 @@ mod tests {
     fn repeated_stalls_back_off_until_video_resumes() {
         let mut now = Instant::now();
         let mut recovery = Recovery::new(now);
+        assert_eq!(recovery.stalled(now, Delivery::Paused), StallAction::Wait);
+        assert_eq!(
+            recovery.stalled(now, Delivery::Expected),
+            StallAction::Restart
+        );
         recovery.decoded(now);
         now += FRAME_STALL_TIMEOUT;
         for seconds in [10, 20, 40, 60, 60] {
@@ -95,17 +100,6 @@ mod tests {
         recovery.restarted(now);
         assert_eq!(
             recovery.stalled(now + FRAME_STALL_TIMEOUT, Delivery::Expected),
-            StallAction::Restart
-        );
-    }
-
-    #[test]
-    fn paused_tracks_wait_for_delivery_to_resume() {
-        let now = Instant::now();
-        let recovery = Recovery::new(now);
-        assert_eq!(recovery.stalled(now, Delivery::Paused), StallAction::Wait);
-        assert_eq!(
-            recovery.stalled(now, Delivery::Expected),
             StallAction::Restart
         );
     }

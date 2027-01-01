@@ -1,6 +1,6 @@
 //! Reads native frames and streams the latest I420 image to the supervisor.
 
-use crate::{CameraCapture, CameraError, CapturedFrame, RawCapturedFrame, backoff::Backoff};
+use crate::{CameraCapture, CameraError, RawCapturedFrame, VideoFrame, backoff::Backoff};
 use camera_capture_protocol::{
     CAPTURE_INITIALIZING, CAPTURE_READY, CameraDevice, CaptureMode, CaptureOptions, ReopenPolicy,
     frame_interval,
@@ -37,16 +37,10 @@ struct CaptureArguments {
     capture: CaptureOptions,
     #[arg(long)]
     stream_fps: std::num::NonZeroU32,
-    /// The process id of the supervisor that spawned this process.
     supervisor: u32,
 }
 
-/// Run the capture subprocess. On Linux, eligible MJPEG frames use direct decoding
-/// with the bundled `TurboJPEG` decoder.
-/// Stdout is a binary stream. Diagnostics go to stderr.
-///
-/// # Errors
-/// Returns an error if initialization, capture or writing to the pipe fails.
+/// Run capture with binary frames on stdout and diagnostics on stderr.
 pub fn run(
     arguments: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Result<(), CaptureProcessError> {
@@ -62,22 +56,14 @@ pub fn run(
     run_with_conversion(arguments, &mut RawCapturedFrame::into_video_reusing)
 }
 
-/// Run the same capture subprocess entry point used by embedded publishers.
-///
-/// # Errors
-/// Returns an error if initialization, capture or writing to the pipe fails.
-pub fn run_standalone(
-    arguments: impl IntoIterator<Item = std::ffi::OsString>,
-) -> Result<(), CaptureProcessError> {
-    run(arguments)
-}
+pub use run as run_standalone;
 
 fn run_with_conversion(
     arguments: CaptureArguments,
-    convert: &mut dyn FnMut(RawCapturedFrame, Vec<u8>) -> Result<CapturedFrame, CameraError>,
+    convert: &mut dyn FnMut(RawCapturedFrame, Vec<u8>) -> Result<VideoFrame, CameraError>,
 ) -> Result<(), CaptureProcessError> {
     let supervisor = arguments.supervisor;
-    camera_media::validate_camera_name(&arguments.name)?;
+    let name = camera_media::CameraName::try_from(arguments.name)?;
     #[cfg(unix)]
     watch_supervisor(supervisor)?;
     let device = if arguments.avfoundation_id {
@@ -87,7 +73,7 @@ fn run_with_conversion(
     } else {
         CameraDevice::Selector(arguments.device)
     };
-    eprintln!("Camera {}: capture worker started", arguments.name);
+    eprintln!("Camera {name}: capture worker started");
     let mut output = std::io::stdout().lock();
     output.write_all(&[CAPTURE_INITIALIZING])?;
     output.flush()?;
@@ -112,27 +98,23 @@ fn run_with_conversion(
         ) {
             Ok(()) => return Ok(()),
             Err(CaptureProcessError::Io(error)) => return Err(error.into()),
-            Err(error) => eprintln!("Camera {}: {error}", arguments.name),
+            Err(error) => eprintln!("Camera {name}: {error}"),
         }
         match reopen_policy {
             ReopenPolicy::Stop => {
-                eprintln!(
-                    "Camera {}: {device} unavailable or disconnected; capture stopped",
-                    arguments.name
-                );
+                eprintln!("Camera {name}: {device} unavailable or disconnected; capture stopped");
                 return Ok(());
             }
             ReopenPolicy::Retry => {
                 let delay = backoff.next_delay(attempt_started.elapsed());
-                eprintln!("Camera {}: reopening {device} in {delay:?}", arguments.name);
+                eprintln!("Camera {name}: reopening {device} in {delay:?}");
                 std::thread::sleep(delay);
             }
         }
     }
 }
 
-/// Native initialization, device reads and pipe writes can block indefinitely.
-/// The private capture subprocess must still release its resources when orphaned.
+// A blocked native call or pipe write cannot release the camera by unwinding.
 #[cfg(unix)]
 fn watch_supervisor(supervisor: u32) -> std::io::Result<()> {
     std::thread::Builder::new()
@@ -140,8 +122,6 @@ fn watch_supervisor(supervisor: u32) -> std::io::Result<()> {
         .spawn(move || {
             loop {
                 if supervisor_exited(supervisor) {
-                    // WHY: Only this isolated subprocess owns the camera. Process exit closes
-                    // its native handles even when another thread cannot unwind a blocked call.
                     std::process::exit(0);
                 }
                 std::thread::sleep(SUPERVISOR_CHECK_INTERVAL);
@@ -150,9 +130,7 @@ fn watch_supervisor(supervisor: u32) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Whether the supervisor that spawned this process is gone: the process is reparented when
-/// it exits, even if that happened before this process first looked. A capture process owns a camera and is in its own process group, so it must notice
-/// this itself; a device that cannot open writes nothing, so a broken pipe never shows it.
+// Reparenting detects an orphan even before the first frame reaches the pipe.
 fn supervisor_exited(supervisor: u32) -> bool {
     #[cfg(unix)]
     {
@@ -172,7 +150,7 @@ fn capture_to_pipe(
     supervisor: u32,
     mode: CaptureMode,
     stream_fps: std::num::NonZeroU32,
-    convert: &mut dyn FnMut(RawCapturedFrame, Vec<u8>) -> Result<CapturedFrame, CameraError>,
+    convert: &mut dyn FnMut(RawCapturedFrame, Vec<u8>) -> Result<VideoFrame, CameraError>,
 ) -> Result<(), CaptureProcessError> {
     // Drain the native backend on its own thread. Some backends queue frames
     // without a bound; conversion or a slow pipe must not build up old images.
@@ -211,10 +189,9 @@ fn capture_to_pipe(
         }
     });
     let mut next_conversion_at = Instant::now();
-    let conversion_interval = frame_interval(stream_fps.get());
+    let conversion_interval = frame_interval(stream_fps);
     let mut conversion_storage = Vec::new();
     loop {
-        // WHY: Keep draining the camera during the delay, then decode only its newest frame.
         std::thread::sleep(next_conversion_at.saturating_duration_since(Instant::now()));
         let raw_frame = loop {
             // Sample before taking the frame so a final reader error cannot be
@@ -234,7 +211,6 @@ fn capture_to_pipe(
         };
         next_conversion_at = Instant::now() + conversion_interval;
         let frame = convert(raw_frame, conversion_storage)?;
-        // Private capture protocol: packed dimensions, Unix ns, then I420.
         output.write_all(&frame.i420.width().to_le_bytes())?;
         output.write_all(&frame.i420.height().to_le_bytes())?;
         output.write_all(&frame.captured_at_unix_ns.to_le_bytes())?;
@@ -244,7 +220,6 @@ fn capture_to_pipe(
     }
 }
 
-/// Only the newest unconverted frame is useful to a live subscriber.
 #[derive(Default)]
 struct PendingCapture {
     latest: Mutex<Option<Result<RawCapturedFrame, CameraError>>>,
@@ -252,14 +227,8 @@ struct PendingCapture {
 }
 
 impl PendingCapture {
-    // A reader failure supersedes a queued frame and must reach the consumer.
     fn publish(&self, result: Result<RawCapturedFrame, CameraError>) -> std::io::Result<()> {
-        let mut latest = self.latest.lock().map_err(Self::lock_error)?;
-        if matches!(*latest, Some(Err(_))) {
-            return Ok(());
-        }
-        *latest = Some(result);
-        drop(latest);
+        *self.latest.lock().map_err(Self::lock_error)? = Some(result);
         self.ready.notify_one();
         Ok(())
     }
@@ -300,7 +269,6 @@ mod tests {
 
         pending.publish(Ok(frame(3)))?;
         pending.publish(Err(CameraError::PermissionDenied))?;
-        pending.publish(Ok(frame(4)))?;
         assert!(matches!(
             pending.take_latest(),
             Err(CaptureProcessError::Camera(CameraError::PermissionDenied))

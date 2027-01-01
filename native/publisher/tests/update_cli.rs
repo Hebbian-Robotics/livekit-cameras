@@ -16,7 +16,7 @@ fn update_ignores_publishing_environment() -> io::Result<()> {
         command
             .env("LIVEKIT_URL", "https://example.invalid")
             .env("LIVEKIT_TOKEN", "test-token")
-            .env("LIVEKIT_CAMERA_STREAM_FPS", "invalid");
+            .env("LIVEKIT_CAMERA_STREAM_FPS", "bad-stream-fps");
         command
     };
 
@@ -34,7 +34,7 @@ fn update_ignores_publishing_environment() -> io::Result<()> {
     let publish_error = String::from_utf8_lossy(&publish.stderr);
     assert_eq!(publish.status.code(), Some(2), "{publish_error}");
     assert!(
-        publish_error.contains("invalid value 'invalid' for '--camera-stream-fps"),
+        publish_error.contains("--camera-stream-fps") && publish_error.contains("bad-stream-fps"),
         "{publish_error}"
     );
     Ok(())

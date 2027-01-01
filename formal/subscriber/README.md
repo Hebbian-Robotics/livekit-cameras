@@ -19,19 +19,9 @@ echo "9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1  $TLA2TOO
 formal/subscriber/check.sh
 ```
 
-The script runs TLC in a temporary directory. For each deliberate regression,
-it requires the expected property violation and prints the action trace.
-An unexpected result, including a regression that goes undetected, fails the run.
-
-| Scenario                                               | Expected result with three registrations               |
-| ------------------------------------------------------ | ------------------------------------------------------ |
-| Current subscriber                                     | All properties hold in 44 reachable states             |
-| Join before replacement, both store guards disabled    | All properties hold in 44 states within one subscriber |
-| Skip the join                                          | Two receivers can be live at once                      |
-| Allow overlap and check only store safety and progress | Both writer guards protect the store in 184 states     |
-| Allow overlap and remove the publish guard             | A late image violates `ImageIsCurrent`                 |
-| Allow overlap and remove the drop guard                | Old cleanup violates `RegistrationIntact`              |
-| Shutdown without signalling receivers                  | `ShutdownDrains` can fail indefinitely                 |
+The [check script](check.sh) defines each scenario and its expected result.
+It prints state counts for successful runs and action traces for deliberate
+regressions. A regression must violate the specified property to pass.
 
 For example, TLC found this sequence when the publish guard and join were
 disabled. Receiver 1 registers, receives cancellation, then receiver 2 registers.
@@ -46,8 +36,8 @@ prevents this write even when both tasks remain live.
   waits for the old receiver to exit when `JoinBeforeReplace` is enabled.
 - [Receiver](../../native/frames/src/receiver.rs) prepares one decoded frame
   at a time. `BeginConversion` and `Publish` let cancellation interleave with
-  preparation and publication of the deferred image. `Exit` includes dropping the writer. `Shutdown` represents the combined
-  cancellation signals from the session and receiver guards.
+  preparation and publication of the deferred image. `Exit` includes dropping
+  the writer. `Shutdown` combines session and receiver cancellation signals.
 - [Frame store](../../native/camera-frame-store/src/lib.rs) compares allocation
   identity. The model uses a fresh number per registration and zero for absence.
   `newest` records registration history independently of the store's `owner`,
@@ -56,9 +46,9 @@ prevents this write even when both tasks remain live.
   the receiver exits. The store checks registration identity again before
   caching the result. Rust tests cover this separate race.
 
-[Subscriber.cfg](Subscriber.cfg) bounds one subscriber to three registrations
-of one SID. Frame cycles can repeat indefinitely. Increase `MaxRegistrations`
-to explore more replacements. The store stress cases allow a cancelled writer
+Increase `MaxRegistrations` in [Subscriber.cfg](Subscriber.cfg) to explore more
+replacements of one SID. Frame cycles can repeat indefinitely.
+The store stress cases allow a cancelled writer
 to keep attempting publications until exit, even though Rust exits on
 `Superseded`.
 
@@ -72,8 +62,8 @@ publication recovery, SDK event ordering and room closure are outside its scope.
 ## Cancellation during stall recovery
 
 [Recovery.tla](Recovery.tla) follows one publication across two subscriptions.
-In LiveKit 0.13.0, the SDK enables a fresh track before the application handles
-the queued room events. Clones of the publication refer to its current track.
+The model assumes the SDK can enable a fresh track before the application
+handles queued room events. Clones of the publication refer to its current track.
 Joining the previous receiver before starting its replacement therefore
 protects the frame store but cannot prevent this sequence.
 
@@ -86,7 +76,9 @@ protects the frame store but cannot prevent this sequence.
 With `RestoreOnCancel = FALSE`, TLC finds a violation of
 `ReadyReceiverEnabled`. Checking progress separately shows that the replacement
 can remain disabled forever. Restoring delivery on both exits from the delay
-passes the safety, recovery and shutdown checks across 58 reachable states.
+passes the safety, recovery and shutdown checks. The
+[live-room check](../../native/frames/README.md#live-room-integration-check)
+exercises cancellation with the actual SDK.
 
 The [configuration](Recovery.cfg) assumes queued events, diagnostics, timers
 and cancellation eventually run. No other component changes enablement.

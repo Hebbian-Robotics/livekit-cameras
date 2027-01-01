@@ -5,24 +5,22 @@ use livekit::webrtc::video_frame::{
 use std::{sync::Arc, time::Instant};
 
 /// Convert a decoded video frame to an upright JPEG.
-///
-/// # Errors
-/// Returns an error when dimensions, conversion or JPEG encoding are invalid.
 pub fn camera_frame(
     buffer: &livekit::webrtc::video_frame::I420Buffer,
     rotation: VideoRotation,
     captured_at_unix_ns: Option<u128>,
     received_at: Instant,
 ) -> Result<CameraFrame, FrameError> {
-    let jpeg = encode_jpeg(buffer, rotation).ok_or(FrameError::InvalidImage)?;
     let (width, height) = match rotation {
         VideoRotation::VideoRotation90 | VideoRotation::VideoRotation270 => {
             (buffer.height(), buffer.width())
         }
-        _ => (buffer.width(), buffer.height()),
+        VideoRotation::VideoRotation0 | VideoRotation::VideoRotation180 => {
+            (buffer.width(), buffer.height())
+        }
     };
     Ok(CameraFrame {
-        jpeg,
+        jpeg: encode_jpeg(buffer, rotation, (width, height)).ok_or(FrameError::InvalidImage)?,
         width,
         height,
         captured_at_unix_ns,
@@ -39,6 +37,7 @@ pub enum FrameError {
 fn encode_jpeg(
     buffer: &livekit::webrtc::video_frame::I420Buffer,
     rotation: VideoRotation,
+    (out_width, out_height): (u32, u32),
 ) -> Option<Arc<[u8]>> {
     let width = buffer.width();
     let height = buffer.height();
@@ -59,10 +58,6 @@ fn encode_jpeg(
     if matches!(rotation, VideoRotation::VideoRotation0) {
         return turbo_jpeg(&rgba, width, height, turbojpeg::PixelFormat::RGBX);
     }
-    let (out_width, out_height) = match rotation {
-        VideoRotation::VideoRotation90 | VideoRotation::VideoRotation270 => (height, width),
-        _ => (width, height),
-    };
     let mut rgb =
         vec![0; usize::try_from(out_width.checked_mul(out_height)?.checked_mul(3)?).ok()?];
     for y in 0..height {

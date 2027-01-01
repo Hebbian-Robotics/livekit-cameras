@@ -42,7 +42,7 @@ device. Camera capture requires a secure origin; see MDN's
 
 ### Create an invite
 
-Install Node.js 26 and pnpm, then run `pnpm install --frozen-lockfile`.
+Install the [browser prerequisites](CONTRIBUTING.md#browser-typescript) and run `pnpm install --frozen-lockfile`.
 On a trusted computer or backend, set:
 
 ```sh
@@ -54,7 +54,7 @@ export CAMERA_IDENTITY='phone-table'
 pnpm invite
 ```
 
-The [example](examples/create-invite.ts) prints a one-hour publishing link and
+The [example](examples/invite.ts) prints a one-hour publishing link and
 writes `invite.svg`. API secrets remain on the issuing computer. Use a unique
 participant identity for each camera.
 
@@ -117,26 +117,25 @@ The publisher opens the camera once and publishes the same named feed to each
 room. Each room still uses its own encoding and upload. If one room fails, the
 remaining feeds keep running.
 
-Set `--camera-max-bitrate 350000` to cap encoded video at 350 kbps per camera.
-The default ceiling is 1.5 Mbps. Network overhead is additional.
+Run `livekit-camera-publisher --help` for capture settings, defaults and
+environment variables. This example requests a 640×360
+camera mode at 30 fps and publishes at up to 8 fps with a 350 kbps video cap.
 
-The publisher logs the camera's negotiated mode and publishes the newest
-frame at up to 15 fps by default, without simulcast. Set
-`--camera-width 640 --camera-height 360 --camera-capture-fps 30 --camera-stream-fps 8`
-to request a 640×360 camera mode at 30 fps and publish at up to 8 fps. The
-driver selects from the modes the camera supports. The streaming limit caps
-decoding and publishing, while the capture worker keeps draining the native
-camera at its negotiated rate. Both settings default to 15 fps and can be set
-independently. Use `LIVEKIT_CAMERA_CAPTURE_FPS` for the capture preference and
-`LIVEKIT_CAMERA_STREAM_FPS` for the streaming limit.
-Persistent device identifiers reconnect. Numeric indices stop on failure to
-avoid selecting a different camera. Capture runs in a subprocess so blocked
-reads can be stopped.
-See [native publisher integration](native/publisher/README.md) before embedding it.
+```sh
+livekit-camera-publisher --name front --device /dev/video0 \
+  --camera-width 640 --camera-height 360 --camera-capture-fps 30 \
+  --camera-stream-fps 8 --camera-max-bitrate 350000
+```
+
+The driver selects a supported mode. The capture worker keeps reading at the
+negotiated rate while the publisher decodes and streams the newest frame.
+Use a persistent device identifier to reconnect after capture failure.
+See [native publisher integration](native/publisher/README.md) for worker
+lifecycle, codecs and diagnostics.
 
 Use `--camera-rotation 90` or `--camera-rotation 270` for a sideways mount,
 or `--camera-rotation 180` for an upside-down camera. Quarter turns swap the
-published width and height. The default is `0`.
+published width and height.
 For live adjustment, pass `--camera-rotation-file PATH` and atomically
 replace that file with one angle in degrees. A missing or invalid file
 preserves the last valid angle. A quarter turn that changes the frame size

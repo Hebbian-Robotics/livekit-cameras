@@ -1,4 +1,3 @@
-/** Parse a secure server URL, allowing unencrypted loopback for local development. */
 export function liveKitServerUrl(value: string): URL {
   const url = new URL(value.trim());
   if (

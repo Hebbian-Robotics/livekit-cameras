@@ -61,7 +61,7 @@ artifact_directory=$(bash scripts/prepare-webrtc.sh)
 if [ -n "$artifact_directory" ]; then
   export LK_CUSTOM_WEBRTC="$artifact_directory"
 fi
-CXX=clang++-21 cargo test --locked --workspace
+CXX=clang++-21 cargo test --locked --workspace --features livekit-camera-publisher/self-update
 ```
 
 If the locked SDK version or host is outside the helper's supported set, Cargo
@@ -86,7 +86,8 @@ Keep this repository generic and independent of its consumers: camera naming,
 freshness policy and credentials belong to the consuming application.
 
 Test observable outcomes through the same entry points the application uses;
-avoid tests that only repeat third-party behavior. Check decoded pixels and
+avoid tests that only repeat third-party behavior. When a type rules out a
+state, remove fixtures that manufacture it. Check decoded pixels and
 recorder events against independent expectations, and build artifacts and
 formats through the same construction production uses instead of duplicating
 format strings or payloads in the test. When testing a rejected or late event,
@@ -98,7 +99,7 @@ links, and link to official upstream references for general SDK behavior. Keep
 this project's defaults, contracts and limitations documented here.
 
 Check local links with `lychee --offline --include-fragments=anchor-only README.md
-CONTRIBUTING.md docs/*.md native/*/README.md`; use `lychee` without `--offline`
+CONTRIBUTING.md docs/*.md native/*/README.md formal/*/README.md`; use `lychee` without `--offline`
 when validating external references. It checks links, not spelling.
 
 Squash fixup commits before merging when useful. Preserve published revisions

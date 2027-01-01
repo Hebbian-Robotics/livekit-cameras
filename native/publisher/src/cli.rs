@@ -39,11 +39,6 @@ struct Arguments {
 /// process when this function returns, since Tokio installs process-wide
 /// signal handlers. Applications with their own lifecycle can call
 /// [`publisher::publish_camera`] with their own cancellation token.
-///
-/// Invalid command-line input and help are handled by Clap.
-///
-/// # Errors
-/// Returns an error if capture or publication fails.
 pub async fn run_process_from(
     arguments: impl IntoIterator<Item = OsString>,
 ) -> Result<(), PublisherError> {

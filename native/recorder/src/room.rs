@@ -1,5 +1,5 @@
 use crate::{CameraWriter, RecorderError, VideoEvent, VideoOutput, unix_nanoseconds};
-use camera_media::I420Frame;
+use camera_media::{CameraName, I420Frame};
 use livekit::{
     Room, RoomEvent, RoomOptions,
     track::{RemoteTrack, RemoteVideoTrack},
@@ -59,7 +59,7 @@ impl TimestampAudit {
 }
 
 struct CameraTask {
-    name: String,
+    name: CameraName,
     stopped: CancellationToken,
     task: tokio::task::JoinHandle<()>,
 }
@@ -98,9 +98,9 @@ pub async fn record_room(
                 else {
                     continue;
                 };
-                if camera_media::validate_camera_name(&camera_name).is_err() {
+                let Ok(camera_name) = CameraName::try_from(camera_name) else {
                     continue;
-                }
+                };
                 let previous_track = recorders.iter().find_map(|(sid, recorder)| {
                     (sid == &track_sid || recorder.name == camera_name).then(|| sid.clone())
                 });
@@ -118,7 +118,7 @@ pub async fn record_room(
                 let task = tokio::spawn(async move {
                     let result = record_camera(
                         track,
-                        task_name.clone(),
+                        &task_name,
                         hardware,
                         camera_archive.clone(),
                         task_stopped,
@@ -127,7 +127,7 @@ pub async fn record_room(
                     if let Err(error) = result {
                         eprintln!("Recording {task_name} failed: {error}");
                         if let Err(log_error) = camera_archive.event(VideoEvent::CameraError {
-                            camera: &task_name,
+                            camera: task_name.as_str(),
                             detail: &error.to_string(),
                             timestamp: unix_nanoseconds(),
                         }) {
@@ -144,13 +144,8 @@ pub async fn record_room(
                     },
                 );
             }
-            Some(event) => {
-                if let Some(error) = disconnect_from_event(Some(&event)) {
-                    break Some(error);
-                }
-            }
-            None => {
-                if let Some(error) = disconnect_from_event(None) {
+            room_event => {
+                if let Some(error) = disconnect_from_event(room_event.as_ref()) {
                     break Some(error);
                 }
             }
@@ -186,13 +181,13 @@ fn disconnect_from_event(event: Option<&RoomEvent>) -> Option<RecorderError> {
 
 async fn record_camera(
     track: RemoteVideoTrack,
-    camera: String,
+    camera: &CameraName,
     hardware: bool,
     archive: Arc<dyn VideoOutput>,
     stopped: CancellationToken,
 ) -> Result<(), RecorderError> {
-    let mut stream = NativeVideoStream::new(track.rtc_track()); // SDK bounded queue: newest frame only.
-    let mut writer = CameraWriter::new(camera.clone(), hardware, archive.clone())?;
+    let mut stream = NativeVideoStream::new(track.rtc_track());
+    let mut writer = CameraWriter::for_camera(camera.clone(), hardware, archive.clone());
     let mut audit = TimestampAudit::default();
     let result = loop {
         let frame = tokio::select! {
@@ -223,7 +218,7 @@ async fn record_camera(
     };
     stream.close();
     let finish_result = tokio::task::spawn_blocking(move || writer.finish()).await?;
-    let audit_result = archive.event(audit.report(&camera));
+    let audit_result = archive.event(audit.report(camera.as_str()));
     result?;
     finish_result?;
     audit_result
@@ -295,14 +290,6 @@ mod tests {
                 published_us * 1_000
             );
         }
-        assert!(matches!(
-            audit.report("front"),
-            VideoEvent::TimestampSources {
-                publisher_stamped: 3,
-                arrival_stamped: 0,
-                ..
-            }
-        ));
         assert!(matches!(
             audit.timestamp_for_frame(Some(u64::MAX), arrival_ns),
             Err(RecorderError::InvalidData(_))

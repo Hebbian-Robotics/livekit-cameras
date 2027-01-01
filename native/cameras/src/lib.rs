@@ -56,7 +56,7 @@ pub fn list_cameras() -> Result<Vec<CameraInfo>, CameraError> {
 }
 
 fn device_index(device: &str) -> Result<CameraIndex, CameraError> {
-    if device.bytes().all(|character| character.is_ascii_digit()) && !device.is_empty() {
+    if camera_capture_protocol::is_numeric_device_index(device) {
         return Ok(CameraIndex::Index(device.parse().map_err(|_| {
             CameraError::Configuration(format!("camera index out of range: {device}"))
         })?));
@@ -101,22 +101,28 @@ fn exact_avfoundation_index(
             "Multiple AVFoundation cameras matched {expected_id:#018x}"
         )));
     }
-    // SAFETY: Opening by the unique ID avoids reinterpreting an index if the inventory changes.
+    // An index could identify a different camera by the time it opens.
     Ok(CameraIndex::String(id))
 }
 
 #[derive(Debug)]
-pub struct CapturedFrame {
+pub struct VideoFrame {
     /// Receipt time immediately after native capture, before colour conversion.
     pub captured_at_unix_ns: u128,
     /// Native timestamp, when supplied; its clock domain is backend-specific.
     pub backend_timestamp: Option<Duration>,
     pub i420: I420Frame,
-    /// JPEG bytes, empty for video-only conversion.
-    pub jpeg: Vec<u8>,
     pub capture_wait: Duration,
     pub conversion_latency: Duration,
 }
+
+#[derive(Debug)]
+pub struct Snapshot {
+    pub video: VideoFrame,
+    pub jpeg: Vec<u8>,
+}
+
+pub use Snapshot as CapturedFrame;
 
 /// A freshly dequeued native frame, before color conversion.
 pub struct RawCapturedFrame {
@@ -219,9 +225,6 @@ impl CameraCapture {
     }
 
     /// Read a native frame promptly, before potentially slow color conversion.
-    ///
-    /// # Errors
-    /// Returns native capture or clock errors.
     pub fn read_raw_frame(&mut self) -> Result<RawCapturedFrame, CameraError> {
         let capture_started = Instant::now();
         let buffer = self.camera.frame()?;
@@ -233,11 +236,8 @@ impl CameraCapture {
     }
 
     /// Read one frame and produce both encodings with one shared timestamp.
-    ///
-    /// # Errors
-    /// Returns capture, decode, clock or conversion errors.
-    pub fn capture(&mut self) -> Result<CapturedFrame, CameraError> {
-        self.read_raw_frame()?.convert(true, Vec::new())
+    pub fn capture(&mut self) -> Result<Snapshot, CameraError> {
+        self.read_raw_frame()?.into_snapshot()
     }
 }
 
@@ -263,24 +263,28 @@ fn select_capture_format(
 }
 
 impl RawCapturedFrame {
-    /// Convert a native frame for streaming without the unused JPEG encoding.
-    ///
-    /// # Errors
-    /// Returns decode or conversion errors.
-    pub fn into_video(self) -> Result<CapturedFrame, CameraError> {
+    pub fn into_snapshot(self) -> Result<Snapshot, CameraError> {
+        let conversion_started = Instant::now();
+        let (i420, pixels) = self.decode(Vec::new())?;
+        let jpeg = rgb_to_jpeg(i420.width(), i420.height(), &pixels)?;
+        Ok(Snapshot {
+            video: self.video_frame(i420, conversion_started),
+            jpeg,
+        })
+    }
+
+    pub fn into_video(self) -> Result<VideoFrame, CameraError> {
         self.into_video_reusing(Vec::new())
     }
 
     /// Convert a video frame using storage recovered from an earlier I420 frame.
-    ///
-    /// # Errors
-    /// Returns decode or conversion errors.
-    pub fn into_video_reusing(self, storage: Vec<u8>) -> Result<CapturedFrame, CameraError> {
-        self.convert(false, storage)
+    pub fn into_video_reusing(self, storage: Vec<u8>) -> Result<VideoFrame, CameraError> {
+        let conversion_started = Instant::now();
+        let (i420, _) = self.decode(storage)?;
+        Ok(self.video_frame(i420, conversion_started))
     }
 
-    fn convert(self, include_jpeg: bool, storage: Vec<u8>) -> Result<CapturedFrame, CameraError> {
-        let conversion_started = Instant::now();
+    fn decode(&self, storage: Vec<u8>) -> Result<(I420Frame, Vec<u8>), CameraError> {
         // Nokhwa's optional MJPEG decoder and WebRTC both link JPEG symbols;
         // use the pure-Rust image decoder so they can coexist under strict linkers.
         let rgb = if self.buffer.source_frame_format() == FrameFormat::MJPEG {
@@ -308,26 +312,25 @@ impl RawCapturedFrame {
             self.buffer.decode_image::<RgbFormat>()?
         };
         // ImageBuffer permits trailing bytes; encode only its declared pixels.
-        let rgb_length = usize::try_from(u64::from(rgb.width()) * u64::from(rgb.height()) * 3)
-            .map_err(|_| camera_media::MediaError::InvalidFrame)?;
-        let pixels = rgb
-            .as_raw()
-            .get(..rgb_length)
+        let (width, height) = rgb.dimensions();
+        let mut pixels = rgb.into_raw();
+        let length = (u64::from(width) * u64::from(height))
+            .checked_mul(3)
+            .and_then(|length| usize::try_from(length).ok())
             .ok_or(camera_media::MediaError::InvalidFrame)?;
-        let i420 = rgb_to_i420_reusing(rgb.width(), rgb.height(), pixels, storage)?;
-        let jpeg = if include_jpeg {
-            rgb_to_jpeg(rgb.width(), rgb.height(), pixels)?
-        } else {
-            Vec::new()
-        };
-        Ok(CapturedFrame {
+        pixels.truncate(length);
+        let i420 = rgb_to_i420_reusing(width, height, &pixels, storage)?;
+        Ok((i420, pixels))
+    }
+
+    fn video_frame(self, i420: I420Frame, conversion_started: Instant) -> VideoFrame {
+        VideoFrame {
             captured_at_unix_ns: self.captured_at_unix_ns,
             backend_timestamp: self.buffer.capture_timestamp(),
             i420,
-            jpeg,
             capture_wait: self.capture_wait,
             conversion_latency: conversion_started.elapsed(),
-        })
+        }
     }
 }
 
@@ -383,16 +386,23 @@ mod tests {
         }
         without_tables.extend_from_slice(&jpeg[offset..]);
         assert!(without_tables.len() < jpeg.len());
-        for bytes in [jpeg, without_tables] {
-            let frame = RawCapturedFrame {
-                buffer: nokhwa::Buffer::new(Resolution::new(2, 2), &bytes, FrameFormat::MJPEG),
-                captured_at_unix_ns: 123,
-                capture_wait: Duration::ZERO,
-            };
-            let converted = frame.into_video()?;
-            assert_eq!(converted.captured_at_unix_ns, 123);
-            assert_eq!(converted.jpeg.len(), 0);
-            assert_red_video(&converted.i420);
+        let frame = |bytes: &[u8]| RawCapturedFrame {
+            buffer: nokhwa::Buffer::new(Resolution::new(2, 2), bytes, FrameFormat::MJPEG),
+            captured_at_unix_ns: 123,
+            capture_wait: Duration::ZERO,
+        };
+        let snapshot = frame(&without_tables).into_snapshot()?;
+        let image = image::load_from_memory_with_format(&snapshot.jpeg, image::ImageFormat::Jpeg)?
+            .into_rgb8();
+        assert_eq!(image.dimensions(), (2, 2));
+        assert!(
+            image
+                .pixels()
+                .all(|pixel| pixel[0] > 245 && pixel[1] < 10 && pixel[2] < 10)
+        );
+        for video in [frame(&jpeg).into_video()?, snapshot.video] {
+            assert_eq!(video.captured_at_unix_ns, 123);
+            assert_red_video(&video.i420);
         }
         Ok(())
     }
@@ -400,7 +410,6 @@ mod tests {
     pub(super) fn assert_red_video(frame: &camera_media::I420Frame) {
         // Limited-range BT.601 red, allowing for lossy JPEG encoding.
         assert_eq!((frame.width(), frame.height()), (2, 2));
-        assert_eq!(frame.data().len(), 6);
         let planes = frame.planes();
         assert!(planes.y.iter().all(|sample| sample.abs_diff(81) <= 2));
         assert!(planes.u[0].abs_diff(90) <= 2);

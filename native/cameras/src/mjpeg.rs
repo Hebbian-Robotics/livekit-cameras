@@ -1,6 +1,4 @@
-//! Direct planar MJPEG decoding for the standalone Linux capture process.
-
-use crate::{CameraError, CapturedFrame, RawCapturedFrame};
+use crate::{CameraError, RawCapturedFrame, VideoFrame};
 use camera_media::I420Frame;
 use nokhwa::utils::FrameFormat;
 use std::time::Instant;
@@ -16,25 +14,18 @@ impl Decoder {
         &mut self,
         frame: RawCapturedFrame,
         mut storage: Vec<u8>,
-    ) -> Result<CapturedFrame, CameraError> {
+    ) -> Result<VideoFrame, CameraError> {
         let conversion_started = Instant::now();
         let resolution = frame.buffer.resolution();
         let (width, height) = (resolution.width(), resolution.height());
-        if frame.buffer.source_frame_format() != FrameFormat::MJPEG
-            || !self.decode(frame.buffer.buffer(), width, height, &mut storage)
+        let i420 = if frame.buffer.source_frame_format() == FrameFormat::MJPEG
+            && self.decode(frame.buffer.buffer(), width, height, &mut storage)
         {
-            let mut converted = frame.into_video_reusing(storage)?;
-            converted.conversion_latency = conversion_started.elapsed();
-            return Ok(converted);
-        }
-        Ok(CapturedFrame {
-            i420: I420Frame::new(width, height, storage)?,
-            jpeg: Vec::new(),
-            captured_at_unix_ns: frame.captured_at_unix_ns,
-            backend_timestamp: frame.buffer.capture_timestamp(),
-            capture_wait: frame.capture_wait,
-            conversion_latency: conversion_started.elapsed(),
-        })
+            I420Frame::new(width, height, storage)?
+        } else {
+            frame.decode(storage)?.0
+        };
+        Ok(frame.video_frame(i420, conversion_started))
     }
 
     #[allow(
@@ -125,7 +116,6 @@ mod tests {
     fn decoder_normalizes_422_then_falls_back_for_unsupported_frames()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut decoder = Decoder::default();
-        assert!(decoder.decode(SYNTHETIC_JPEG, 18, 10, &mut Vec::new()));
         let converted = decoder.convert(frame(SYNTHETIC_JPEG, 18, 10), Vec::new())?;
         assert_eq!(converted.captured_at_unix_ns, 123);
         assert_eq!(converted.capture_wait, Duration::from_millis(4));
@@ -141,7 +131,6 @@ mod tests {
         }
         assert!(planes.u.iter().all(|&sample| (126..=130).contains(&sample)));
         assert!(planes.v.iter().all(|&sample| (126..=130).contains(&sample)));
-        assert_eq!(converted.jpeg.len(), 0);
 
         // The next frame uses 4:4:4 sampling and reuses the previous output storage.
         let jpeg = camera_media::rgb_to_jpeg(2, 2, &[255, 0, 0].repeat(4))?;

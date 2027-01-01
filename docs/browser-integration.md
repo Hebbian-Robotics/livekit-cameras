@@ -24,7 +24,8 @@ stream and view at the same time from this app, use a separate viewer token
 with a distinct participant identity. Saving updated credentials ends any
 connection that used the credentials you changed.
 
-The page displays decoded identity/expiry information; LiveKit verifies access.
+The page uses decoded claims to choose a view and explain expired links.
+LiveKit verifies access.
 API secrets belong on your trusted backend, never in the page or invite.
 
 ## Token and camera handling

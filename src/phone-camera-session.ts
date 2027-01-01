@@ -70,9 +70,7 @@ function rememberedCamera(): string | undefined {
 function rememberCamera(deviceId: string): void {
   try {
     localStorage.setItem(CHOSEN_CAMERA_KEY, deviceId);
-  } catch {
-    // Streaming works even when browser storage is unavailable.
-  }
+  } catch {}
 }
 
 async function createOrientedOutput(
@@ -162,7 +160,6 @@ async function createOrientedOutput(
   }
 }
 
-/** Owns all resources for one attempt, from camera permission through disconnect. */
 export function startCameraSession({
   connection,
   claimRoomConnection,
@@ -227,9 +224,7 @@ export function startCameraSession({
         },
         { once: true },
       );
-    } catch {
-      // Streaming still works without a wake lock.
-    }
+    } catch {}
   }
 
   async function updateControls(track: LocalVideoTrack): Promise<void> {
@@ -401,12 +396,10 @@ export function startCameraSession({
           preferredCameraId ? { ideal: preferredCameraId } : undefined,
         ),
       );
-      // Camera permission and canvas startup can resolve after the session exits.
       if (signal.aborted) {
         camera.stop();
         return;
       }
-      send({ type: "CAPTURED" });
       stage = "prepare";
       if (orientation !== "automatic") {
         output = await createOrientedOutput(camera, orientation);
@@ -422,12 +415,10 @@ export function startCameraSession({
         true,
       );
       if (preview) publishedTrack.attach(preview);
-      send({ type: "PREPARED" });
       stage = "connect";
       room = new Room({ adaptiveStream: false, dynacast: false });
       await room.connect(connection.serverUrl, connection.token.value);
       if (signal.aborted) return;
-      send({ type: "CONNECTED" });
       stage = "publish";
       await room.localParticipant.publishTrack(publishedTrack, {
         source: Track.Source.Camera,

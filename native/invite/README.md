@@ -9,12 +9,10 @@ let invite = livekit_camera_invite::camera_invite(
     "wss://your-livekit-server.example",
     "your-publish-token",
 )?;
-// invite.url opens the browser publisher; invite.qr_code_image is an SVG data URL.
 # Ok::<(), livekit_camera_invite::InviteError>(())
 ```
 
-The page reads `url` and `token` from the URL fragment. Existing query parameters
-are preserved and any old fragment is replaced. Both returned fields contain the
-bearer token: keep them private and avoid logging them. The caller owns token
-issuance, expiry, identity and permissions. For camera publishing, issue a
-room-scoped, camera-only publish token with subscription and data publishing disabled.
+`invite.url` preserves the page query and replaces the fragment with the
+[browser invite parameters](../../docs/browser-integration.md#invite-url).
+`invite.qr_code_image` is an SVG data URL for that link. Both fields contain
+the bearer token. Keep them private and avoid logging them.

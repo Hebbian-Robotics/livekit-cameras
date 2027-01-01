@@ -29,8 +29,8 @@ and join decoding tasks before returning.
 `camera_frame` converts decoded I420 video to an upright JPEG using the frame's
 rotation metadata. It does not infer orientation or apply browser mirroring.
 On Linux, the bundled TurboJPEG encoder reads unrotated frames directly from
-WebRTC's RGBA buffer. Building it requires CMake and a C compiler, plus NASM
-for SIMD on x86. Other platforms use the Rust JPEG encoder.
+WebRTC's RGBA buffer. Other platforms use the Rust JPEG encoder.
+See the [native build prerequisites](../../CONTRIBUTING.md#native-rust).
 
 For native capture, keep a `FrameWriter` from `frames.register_writer(identity)`
 for the lifetime of the producer. A new registration for the same SID clears the
@@ -70,9 +70,6 @@ This publishes generated video without opening a camera. It checks separate
 tracks, late arrival, image availability, unsubscription and cancellation cleanup.
 It also checks that a resubscribed track delivers an image after cancellation
 interrupts the previous receiver’s stall recovery.
-The normal workspace suite skips linking the live-room test. It checks
-latest-image replacement, shared readers and all four rotations by decoding the
-resulting JPEG pixels.
 
 See the [TLA+ subscriber model](../../formal/subscriber/README.md) to check
 receiver replacement, late writes and cleanup under cancellation.
